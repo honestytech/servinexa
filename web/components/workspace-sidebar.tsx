@@ -2,7 +2,6 @@
 
 import {
   Activity,
-  ArrowRight,
   BookOpen,
   Cable,
   History,
@@ -38,14 +37,14 @@ export const workspacePageLabels = {
 export type WorkspacePage = keyof typeof workspacePageLabels;
 
 const nav = [
-  { id: "overview" as const, icon: LayoutDashboard },
-  { id: "studio" as const, icon: Network },
-  { id: "ai" as const, icon: Sparkles },
-  { id: "integrations" as const, icon: Cable },
-  { id: "delivery" as const, icon: PackageCheck },
-  { id: "history" as const, icon: History },
-  { id: "billing" as const, icon: Activity },
-  { id: "settings" as const, icon: Settings },
+  { id: "overview" as const, icon: LayoutDashboard, group: "Build" },
+  { id: "studio" as const, icon: Network, group: "Build" },
+  { id: "ai" as const, icon: Sparkles, group: "Build" },
+  { id: "integrations" as const, icon: Cable, group: "Build" },
+  { id: "delivery" as const, icon: PackageCheck, group: "Operate" },
+  { id: "history" as const, icon: History, group: "Operate" },
+  { id: "billing" as const, icon: Activity, group: "Operate" },
+  { id: "settings" as const, icon: Settings, group: "Operate" },
 ];
 
 export default function WorkspaceSidebar({
@@ -177,13 +176,20 @@ export default function WorkspaceSidebar({
             </strong>
           </div>
         </div>
-        <p className="nav-label" lang={language}>
-          {ui("WORKSPACE")}
-        </p>
         <nav id="workspace-navigation-links" aria-label={ui("Main navigation")}>
           {nav
             .filter((item) => canonical || item.id !== "billing")
-            .map((item) => (
+            .map((item, index, items) => [
+              items[index - 1]?.group !== item.group && (
+                <p
+                  key={`group-${item.group}`}
+                  className="nav-label"
+                  lang={language}
+                  aria-hidden={sidebarCollapsed && !isMobile ? true : undefined}
+                >
+                  {ui(item.group)}
+                </p>
+              ),
               <Button
                 iconOnly={sidebarCollapsed && !isMobile}
                 lang={language}
@@ -200,13 +206,8 @@ export default function WorkspaceSidebar({
               >
                 <item.icon size={19} />
                 <span>{ui(workspacePageLabels[item.id])}</span>
-                {item.id === "ai" && (
-                  <span className="nav-new" aria-hidden="true">
-                    {ui("AI")}
-                  </span>
-                )}
-              </Button>
-            ))}
+              </Button>,
+            ])}
         </nav>
         <a
           className="nav-item"
@@ -219,17 +220,6 @@ export default function WorkspaceSidebar({
           <BookOpen size={19} aria-hidden="true" />
           <span>{ui("Studio guide")}</span>
         </a>
-        <div className="sidebar-tip">
-          <Sparkles size={21} />
-          <strong>{ui("Human intent. AI precision.")}</strong>
-          <p>
-            {ui("Propose with AI. Review the diff. You decide what ships.")}
-          </p>
-          <Button onClick={() => onNavigate("ai")}>
-            {ui("Open assistant ")}
-            <ArrowRight size={14} />
-          </Button>
-        </div>
         <div className="sidebar-bottom">
           <div className="role-avatar" aria-hidden="true">
             {identity.role === "admin"

@@ -1,0 +1,644 @@
+/* Console theme for the Studio workspace (direction C).
+   Loaded last and scoped to .app-shell so the website and Admin keep their
+   own look. Controls are compact (32 px) for fine pointers and grow back to
+   44 px touch targets on coarse pointers (see DESIGN.md). */
+
+.app-shell {
+  --cx-bg: #f3f4f6;
+  --cx-surface: #ffffff;
+  --cx-border: #e5e7eb;
+  --cx-border-soft: #f0f1f4;
+  --cx-ink: #111827;
+  --cx-muted: #5b6472;
+  --cx-bar: #111827;
+  --cx-bar-raised: #1f2937;
+  --cx-bar-border: #374151;
+  --cx-bar-ink: #e5e7eb;
+  --cx-brand: #5142b9;
+  --cx-brand-soft: #efedfb;
+  --cx-ok: #047857;
+  --cx-warn: #b45309;
+  --cx-control: 32px;
+  --cx-radius: 8px;
+  background: var(--cx-bg);
+  color: var(--cx-ink);
+}
+.console-overview {
+  font-size: 0.875rem;
+}
+.app-shell:not(.sidebar-collapsed) {
+  --sidebar-width: 13.5rem;
+}
+/* Touch screens and phone-width layouts keep 44px targets. */
+@media (pointer: coarse), (max-width: 600px) {
+  .app-shell {
+    --cx-control: 44px;
+  }
+}
+
+/* ---------- Sidebar ---------- */
+.app-shell .sidebar {
+  padding: 0 var(--space-2) 0;
+  background: var(--cx-surface);
+  border-right: 1px solid var(--cx-border);
+  gap: 2px;
+}
+/* Dark band behind the logo continues the top bar across the sidebar. */
+.app-shell .sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 56px;
+  background: var(--cx-bar);
+  z-index: 0;
+}
+.app-shell .sidebar > * {
+  position: relative;
+  z-index: 1;
+}
+.app-shell .sidebar .brand {
+  order: -2;
+  height: 56px;
+  padding-right: calc(var(--cx-control) + var(--space-2));
+  overflow: hidden;
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  --servinexa-logo-light: none;
+  --servinexa-logo-dark: block;
+}
+.app-shell .sidebar .brand .brand-icon img {
+  width: 24px;
+  height: 24px;
+}
+.app-shell .sidebar .brand img[width="126"] {
+  width: 104px;
+}
+/* The toggle sits in a tooltip wrapper; position the wrapper in the dark band. */
+.app-shell .sidebar > :has(> .sidebar-toggle) {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: var(--space-2);
+}
+.fui-FluentProvider .app-shell .sidebar-toggle {
+  position: static;
+  margin: 0;
+  min-width: var(--cx-control);
+  min-height: var(--cx-control);
+  width: auto;
+  height: auto;
+  padding: 4px;
+  color: var(--cx-bar-ink);
+  background: transparent;
+  border: 0;
+}
+.fui-FluentProvider .app-shell .sidebar-toggle:hover {
+  background: var(--cx-bar-raised);
+  color: #ffffff;
+}
+.app-shell .workspace-switch {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  border-color: var(--cx-border);
+  border-radius: var(--cx-radius);
+}
+.app-shell .workspace-avatar {
+  flex-basis: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+}
+.fui-FluentProvider .app-shell .back-to-apps {
+  min-height: var(--cx-control);
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-2);
+  justify-content: flex-start;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.app-shell .nav-label {
+  margin: var(--space-3) var(--space-2) 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cx-muted);
+}
+.app-shell.sidebar-collapsed .nav-label {
+  display: none;
+}
+.fui-FluentProvider .app-shell .nav-item {
+  min-height: var(--cx-control);
+  margin: 0;
+  padding: 0 var(--space-2);
+  gap: var(--space-2);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #374151;
+}
+.fui-FluentProvider .app-shell .nav-item > svg {
+  width: 16px;
+  height: 16px;
+}
+.fui-FluentProvider .app-shell .nav-item.active {
+  background: var(--cx-brand-soft);
+  color: var(--cx-brand);
+  font-weight: 600;
+  box-shadow: none;
+}
+.fui-FluentProvider .app-shell .nav-item.active::before {
+  display: none;
+}
+.fui-FluentProvider .app-shell .nav-item:hover:not(.active) {
+  background: var(--cx-bg);
+  color: var(--cx-ink);
+}
+.app-shell .sidebar-bottom {
+  margin-top: auto;
+  padding: var(--space-2);
+  border-top: 1px solid var(--cx-border);
+}
+.app-shell .role-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 0.6875rem;
+}
+
+/* ---------- Top bar ---------- */
+.app-shell .workspace-header {
+  min-height: 56px;
+  padding: var(--space-2) var(--page-gutter);
+  background: var(--cx-bar);
+  color: var(--cx-bar-ink);
+  border-bottom: 0;
+  box-shadow: none;
+}
+.app-shell .workspace-header-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: 40px;
+}
+.app-shell .selected-app-bar {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.app-shell .topbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+/* Field labels stay for screen readers; the controls name themselves. */
+.app-shell .workspace-header .fui-Label:not(:has(select, input)),
+.app-shell .workspace-header .workspace-field-label,
+.app-shell .workspace-header label > span:first-child:not(:only-child) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.app-shell .workspace-header .header-app-title,
+.app-shell .workspace-header .workspace-environment,
+.app-shell .workspace-header .workspace-environment > label,
+.app-shell .workspace-header .workspace-app-state,
+.app-shell .workspace-header .workspace-session,
+.app-shell .workspace-header .workspace-language {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.app-shell .workspace-header .header-app-title {
+  flex: 0 1 280px;
+}
+.app-shell .workspace-header .workspace-environment {
+  flex: 0 0 132px;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Select {
+  min-width: 0;
+  width: 100%;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Select select,
+.fui-FluentProvider .app-shell .workspace-header select {
+  height: var(--cx-control);
+  min-height: var(--cx-control);
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--cx-bar-border);
+  border-radius: 6px;
+  background: var(--cx-bar-raised);
+  color: #f9fafb;
+  /* Form fields keep 16 px text (readability and no zoom on focus). */
+  font-size: 1rem;
+  font-weight: 500;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Select__icon {
+  color: #9ca3af;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Select::after {
+  display: none;
+}
+.app-shell .workspace-header .fui-Badge {
+  min-height: 24px;
+  font-size: 0.75rem;
+}
+.app-shell .workspace-header .role-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cx-bar-raised);
+  color: var(--cx-bar-ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Button,
+.fui-FluentProvider .app-shell .workspace-header button {
+  min-height: var(--cx-control);
+  min-width: var(--cx-control);
+}
+.app-shell .workspace-header .language-switcher {
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--cx-bar-border);
+  border-radius: 8px;
+  background: var(--cx-bar-raised);
+}
+.fui-FluentProvider
+  .app-shell
+  .workspace-header
+  .language-switcher
+  .language-option {
+  min-width: var(--cx-control);
+  min-height: calc(var(--cx-control) - 6px);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+.fui-FluentProvider
+  .app-shell
+  .workspace-header
+  .language-switcher
+  .language-option[aria-pressed="true"] {
+  background: #374151;
+  box-shadow: inset 0 0 0 1px #6b7280;
+}
+
+/* ---------- Sandbox / availability strip ---------- */
+.app-shell .app-availability-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+  min-height: 36px;
+  margin: 0;
+  padding: 4px var(--page-gutter);
+  border: 0;
+  border-bottom: 1px solid #fde68a;
+  border-radius: 0;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  box-shadow: none;
+}
+.app-shell .notice-details {
+  display: inline;
+  margin-left: 4px;
+}
+.app-shell .notice-details summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  cursor: pointer;
+  color: #92400e;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.app-shell .notice-details[open] {
+  flex-basis: 100%;
+}
+.app-shell .notice-details p {
+  margin: 4px 0 var(--space-2);
+  max-width: 80ch;
+}
+
+/* ---------- Page heading ---------- */
+.app-shell .main-area main {
+  max-width: 1600px;
+  padding: var(--space-4) var(--page-gutter) var(--space-6);
+}
+.app-shell .page-heading {
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.app-shell .page-heading h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+.app-shell .page-heading p {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell .page-heading > .fui-Button,
+.fui-FluentProvider .app-shell .page-heading > span > .fui-Button {
+  min-height: var(--cx-control);
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
+/* ---------- Cards everywhere in the workspace ---------- */
+.app-shell .card {
+  padding: var(--space-4);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  box-shadow: none;
+}
+.app-shell .card-heading h2,
+.app-shell .card h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.app-shell .card p {
+  line-height: 1.55;
+}
+.fui-FluentProvider .app-shell main .fui-Button {
+  min-height: var(--cx-control);
+  /* Whole-pixel line box keeps stacked layouts on integer offsets. */
+  line-height: 1.25rem;
+}
+/* Buttons beside a 44px text field match its height so the row stays aligned. */
+.fui-FluentProvider .app-shell main .api-request-address .fui-Button {
+  min-height: 2.75rem;
+}
+
+/* ---------- Overview ---------- */
+.console-overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.console-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-border);
+}
+.console-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--cx-surface);
+}
+.console-metric-label {
+  font-size: 0.75rem;
+  color: var(--cx-muted);
+}
+.console-metric strong {
+  font-family: var(--sx-font-mono);
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--cx-ink);
+}
+.console-metric strong.tone-brand {
+  color: var(--cx-brand);
+}
+.console-metric strong.tone-ok {
+  color: var(--cx-ok);
+}
+.console-metric strong.tone-warn {
+  color: var(--cx-warn);
+}
+.console-metric small {
+  font-size: 0.75rem;
+  color: var(--cx-muted);
+}
+.console-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.console-span-2 {
+  grid-column: span 2;
+}
+.console-span-3 {
+  grid-column: 1 / -1;
+}
+.console-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+}
+.console-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-2) 0 14px;
+  border-bottom: 1px solid var(--cx-border);
+}
+.console-panel-header h2 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.fui-FluentProvider .console-panel-header .text-button {
+  min-height: var(--cx-control);
+  padding: 0 var(--space-2);
+  gap: 4px;
+  font-size: 0.8125rem;
+  color: var(--cx-brand);
+}
+.console-table-wrap {
+  overflow-x: auto;
+}
+.console-table-wrap:focus-visible {
+  outline: 2px solid var(--sx-color-focus, #6455d7);
+  outline-offset: -2px;
+}
+.console-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.console-table th {
+  padding: 6px 14px;
+  background: #f9fafb;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.console-table td.console-muted {
+  max-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-table td {
+  padding: 7px 14px;
+  border-top: 1px solid var(--cx-border-soft);
+  vertical-align: top;
+}
+.console-table code,
+.console-list code {
+  font-family: var(--sx-font-mono);
+  font-size: 0.75rem;
+  background: none;
+  padding: 0;
+}
+.console-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--cx-brand-soft);
+  color: var(--cx-brand);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+.console-muted {
+  color: var(--cx-muted);
+}
+.console-list {
+  margin: 0;
+  padding: 2px 14px;
+}
+.console-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--cx-border-soft);
+  font-size: 0.8125rem;
+}
+.console-list dt {
+  color: var(--cx-muted);
+}
+.console-list dd {
+  margin: 0;
+  font-weight: 500;
+  text-align: right;
+}
+.console-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-2) 14px var(--space-3);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.console-check.ok {
+  color: var(--cx-ok);
+}
+.console-check.warn {
+  color: var(--cx-warn);
+}
+.console-activity {
+  list-style: none;
+  margin: 0;
+  padding: 2px 14px;
+}
+.console-activity li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--cx-border-soft);
+  font-size: 0.8125rem;
+}
+.console-activity li:last-child {
+  border-bottom: 0;
+}
+.console-overview .empty-state,
+.console-overview .inline-error {
+  margin: var(--space-3) 14px;
+}
+
+@container workspace (max-width: 900px) {
+  .console-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .console-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .console-span-2,
+  .console-span-3 {
+    grid-column: auto;
+  }
+}
+@container workspace (max-width: 520px) {
+  .console-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .console-activity li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px var(--space-3);
+  }
+  .console-activity li > :first-child {
+    flex: 1 0 100%;
+  }
+}
+
+/* High-contrast mode: let the system palette replace the dark bar. */
+@media (forced-colors: active) {
+  .app-shell .workspace-header,
+  .app-shell .sidebar::before {
+    background: Canvas;
+    color: CanvasText;
+    border-bottom: 1px solid CanvasText;
+  }
+  .fui-FluentProvider .app-shell .workspace-header .fui-Select select,
+  .fui-FluentProvider .app-shell .workspace-header select,
+  .app-shell .workspace-header .role-badge,
+  .app-shell .workspace-header .language-switcher {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+  .app-shell .sidebar .brand {
+    --servinexa-logo-light: block;
+    --servinexa-logo-dark: none;
+  }
+}
+
+/* Whole-pixel label gaps keep stacked form rows on integer offsets. */
+.fui-FluentProvider .app-shell main .fui-Label:not(.checkbox-label),
+.app-shell main label {
+  row-gap: var(--space-2);
+}

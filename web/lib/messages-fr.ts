@@ -2200,4 +2200,27 @@ export const frenchMessages: Record<string, string> = {
     "Cette application a déjà une expérience enregistrée. Ouvrez l’application pour la vérifier.",
   "This app has a draft that Studio cannot match to this starter. Open the app to review it; nothing was sent again.":
     "Cette application contient un brouillon que Studio ne peut pas associer à ce modèle. Ouvrez l’application pour le vérifier ; rien n’a été renvoyé.",
+  "Version published": "Version publiée",
+  "Draft deleted": "Brouillon supprimé",
+  "App created": "Application créée",
+  "App updated": "Application mise à jour",
+  "Version restored": "Version restaurée",
+  "Menu steps": "Étapes du menu",
+  Steps: "Étapes",
+  Checks: "Vérifications",
+  Pass: "Réussi",
+  "{0} to fix": "{0} à corriger",
+  Step: "Étape",
+  Type: "Type",
+  Prompt: "Texte affiché",
+  End: "Fin",
+  Entry: "Départ",
+  Configuration: "Configuration",
+  Build: "Créer",
+  Operate: "Exploiter",
+  Details: "Détails",
+  "Traffic, menu steps and recent changes for this app.":
+    "Trafic, étapes du menu et changements récents de cette application.",
+  "{0} configuration issue(s) to review":
+    "{0} problème(s) de configuration à vérifier",
 };

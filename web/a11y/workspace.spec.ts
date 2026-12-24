@@ -67,8 +67,8 @@ async function login(page: Page, role = "admin") {
 
 async function openApp(page: Page) {
   await page.getByRole("button", { name: "Open workspace for Accessibility test app" }).click();
-  await expect(page.getByRole("heading", { name: "Overview.", exact: true })).toBeVisible();
-  await expect(page.getByText("menu.published", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await expect(page.getByText("Version published", { exact: true })).toBeVisible();
 }
 
 async function navigate(page: Page, name: string) {
@@ -264,7 +264,7 @@ test("all customer screens localize in French and preserve menu edits and prefer
   await expect(page.getByRole("heading", { name: "Mes applications." })).toBeVisible();
   await audit(page, "french-catalogue");
   await page.getByRole("button", { name: "Ouvrir l’espace de travail de Accessibility test app" }).click();
-  await expect(page.getByRole("heading", { name: "Vue d’ensemble." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Vue d’ensemble", exact: true })).toBeVisible();
   for (const name of ["Vue d’ensemble", "Studio de menus", "Assistant IA", "Connexions", "Livraison / Outbox", "Versions / Journal", "Paramètres de l’app"]) {
     await navigate(page, name);
     await audit(page, "french-" + name.replaceAll("/", "-"));
@@ -923,6 +923,8 @@ test("inspector header uses compact Fluent tabs and grouped save status without 
   await expect(toolbar.getByRole("tablist", { name: "Inspector sections", exact: true })).toHaveCount(1);
   await expect(toolbar.getByRole("tab", { name: "Shared settings", exact: true })).toHaveText("Settings");
   await expect(toolbar.locator(".editor-draft-status .fui-Badge")).toHaveText("Draft");
+  // Studio controls are compact (32 px) for fine pointers and 44 px for touch (DESIGN.md).
+  const minimumTarget = await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 32);
   await toolbar.screenshot({ path: `/Users/cmbuyamba/.copilot/session-state/81db1475-7093-4782-a21d-a877138ff168/files/inspector-header-polished-${test.info().project.name}.png` });
   for (const language of ["en", "fr"]) {
     if (language === "fr") await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
@@ -933,8 +935,8 @@ test("inspector header uses compact Fluent tabs and grouped save status without 
       for (const control of await controls.all()) {
         expect(await control.evaluate(element => getComputedStyle(element).whiteSpace)).toBe("nowrap");
         const bounds = await control.boundingBox();
-        expect(bounds!.width).toBeGreaterThanOrEqual(44);
-        expect(bounds!.height).toBeGreaterThanOrEqual(44);
+        expect(bounds!.width).toBeGreaterThanOrEqual(minimumTarget);
+        expect(bounds!.height).toBeGreaterThanOrEqual(minimumTarget);
       }
       const saveRow = toolbar.locator(".editor-save-bar");
       if (scale === 100) expect(await saveRow.evaluate(element => {
@@ -1379,7 +1381,8 @@ test("laptop editing provides full-height fields and an accessible canvas in bot
     const canvas = page.getByRole("region", { name: french ? "Canevas du menu" : "Menu canvas", exact: true });
     const title = page.getByRole("textbox", { name: french ? "Titre" : "Title", exact: true });
     await title.scrollIntoViewIfNeeded();
-    await expect(title).toBeInViewport({ ratio: 1 });
+    // Scrolling snaps to whole pixels; allow sub-pixel layout offsets at the viewport edge.
+    await expect(title).toBeInViewport({ ratio: 0.99 });
     await canvas.scrollIntoViewIfNeeded();
     await expect(page.getByRole("button", { name: french ? "Ajuster la vue" : "Fit view", exact: true })).toBeInViewport({ ratio: 1 });
     await audit(page, "laptop-editing");
@@ -1637,7 +1640,7 @@ test("translated interface text declares its language without mislabelling Engli
   await openApp(page);
   await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
-  await expect(page.getByRole("heading", { name: "Vue d’ensemble." })).toHaveAttribute("lang", "fr");
+  await expect(page.getByRole("heading", { name: "Vue d’ensemble", exact: true })).toHaveAttribute("lang", "fr");
   await navigate(page, "Studio de menus");
   await audit(page, "french-interface");
 });

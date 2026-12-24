@@ -33,6 +33,14 @@ Keep canvas controls compact without hiding required actions on narrow screens.
 Use clear success/error feedback without claiming a save, publication or
 activation that the server did not confirm.
 
+The Studio workspace uses a dense console layout
+(`web/app/styles/shared/console.css`, scoped to `.app-shell`): a dark top bar
+with app and environment switchers, a grouped Build/Operate sidebar, compact
+page headings, a one-line availability strip and bordered panels without
+shadows. Controls are 32 px for fine pointers (`pointer: fine`) and return to
+44 px touch targets for coarse pointers; never go below 24 px (WCAG 2.5.8).
+Website and Admin keep 44 px controls.
+
 ## Public identity
 
 The approved Nexus mark joins violet and teal shapes in an X with an open seam.
@@ -51,7 +59,7 @@ website, Studio and Admin; foundation compatibility variables preserve existing
 feature styles and cascade order. Primary violet is `#5142B9`, detail/focus violet
 is `#6455D7`, and signal teal is `#2FD3BD`. Use signal teal only as decoration,
 never as the only status cue. Keep system-native typography, localized labels,
-visible focus, 44 px controls and semantic state labels. Public icons remain
+visible focus, touch-sized controls (see Interaction) and semantic state labels. Public icons remain
 Lucide glyphs in shared tinted tiles; do not copy the kit's HTML demo controls
 over Fluent controls or imitate other platforms' or providers' marks.
 
