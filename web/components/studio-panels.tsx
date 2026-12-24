@@ -32,6 +32,7 @@ export function StudioInspector({
     <Modal
       busy={false}
       dismissOnOutside
+      frame={false}
       className="flow-settings-drawer studio-properties"
       aria-label={t("Flow settings")}
       onClose={onClose}

@@ -81,6 +81,7 @@ export function JumpPalette({
     <Modal
       busy={false}
       dismissOnOutside
+      frame={false}
       className="jump-palette"
       aria-label={t("Jump to")}
       onClose={onClose}

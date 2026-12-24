@@ -2147,6 +2147,7 @@ function PaymentSession({
       )}
       {confirmation && (
         <Modal
+          frame={false}
           className={styles.panel}
           busy={busy}
           aria-labelledby={`${id}-confirm`}
@@ -2207,6 +2208,7 @@ function PaymentSession({
       )}
       {stoppingTracking && stoppingTracking === draft?.frozen?.request_id && (
         <Modal
+          frame={false}
           className={styles.panel}
           busy={false}
           aria-labelledby={`${id}-stop-tracking`}

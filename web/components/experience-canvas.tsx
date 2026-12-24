@@ -2465,7 +2465,7 @@ function CanvasDesigner({
               { 0: deleting.length },
             )}
           </p>
-          <div className="button-row">
+          <div className="dialog-actions">
             <Button
               type="button"
               icon={<X />}
@@ -2531,13 +2531,15 @@ function CanvasDesigner({
             <dt>Delete</dt>
             <dd>{t("Delete selection")}</dd>
           </dl>
-          <Button
-            type="button"
-            icon={<X />}
-            onClick={() => setShortcuts(false)}
-          >
-            {t("Close")}
-          </Button>
+          <div className="dialog-actions">
+            <Button
+              type="button"
+              icon={<X />}
+              onClick={() => setShortcuts(false)}
+            >
+              {t("Close")}
+            </Button>
+          </div>
         </Modal>
       )}
     </div>

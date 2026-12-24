@@ -624,6 +624,7 @@ export default function ScopedAvailability({
         onClose={() => {
           if (!busy) onClose?.();
         }}
+        frame={false}
         className={styles.dialog}
         aria-labelledby={`${id}-title`}
         aria-describedby={target ? `${id}-impact` : undefined}
@@ -663,6 +664,7 @@ export default function ScopedAvailability({
         <Modal
           busy={busy}
           onClose={() => setTarget(null)}
+          frame={false}
           className={styles.dialog}
           aria-labelledby={`${id}-title`}
           aria-describedby={`${id}-impact`}
