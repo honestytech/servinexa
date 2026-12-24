@@ -333,6 +333,26 @@ describe("authenticated dashboard workflows", () => {
     expect(context.getByRole("combobox")).toHaveValue("fixture-app");
     expect(mutations(fetchMock)).toHaveLength(0);
   });
+  it("jumps to pages and menu steps from the top bar search and Ctrl+K without writing", async () => {
+    const fetchMock = mockBackend();
+    render(<Dashboard />);
+    await signIn();
+    const header = within(screen.getByRole("banner"));
+    fireEvent.click(header.getByRole("button", { name: /^Search/ }));
+    let search = screen.getByRole("combobox", { name: "Jump to an app, page or menu step" });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "conn" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Connections" })).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Jump to an app, page or menu step" })).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    search = screen.getByRole("combobox", { name: "Jump to an app, page or menu step" });
+    fireEvent.change(search, { target: { value: "fixture terminal" } });
+    expect(within(screen.getByRole("listbox", { name: "Results" })).getByRole("option")).toHaveTextContent("done");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Menu Studio" })).toBeInTheDocument();
+    expect(mutations(fetchMock)).toHaveLength(0);
+  });
   it("announces the translated Overview subtitle in the selected language", async () => {
     mockBackend();
     render(<Dashboard />);

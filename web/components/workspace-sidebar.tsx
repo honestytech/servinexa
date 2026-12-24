@@ -32,7 +32,7 @@ export const workspacePageLabels = {
 
 export type WorkspacePage = keyof typeof workspacePageLabels;
 
-const nav = [
+export const workspaceNavigation = [
   { id: "overview" as const, icon: LayoutDashboard, group: "Build" },
   { id: "studio" as const, icon: Network, group: "Build" },
   { id: "ai" as const, icon: Sparkles, group: "Build" },
@@ -133,7 +133,7 @@ export default function WorkspaceSidebar({
           <span>{ui("Back to My apps")}</span>
         </Button>
         <nav id="workspace-navigation-links" aria-label={ui("Main navigation")}>
-          {nav
+          {workspaceNavigation
             .filter((item) => canonical || item.id !== "billing")
             .map((item, index, items) => [
               items[index - 1]?.group !== item.group && (
