@@ -9,10 +9,13 @@ export default function TechnicalDetails({
   id,
   label,
   name,
+  also = [],
 }: {
   id: string;
   label: string;
   name: string;
+  /** Further IDs shown in the same disclosure instead of a second toggle. */
+  also?: Array<{ id: string; label: string; name: string }>;
 }) {
   const { t: ui } = useLocale();
   const [message, setMessage] = useState("");
@@ -26,28 +29,35 @@ export default function TechnicalDetails({
       >
         {ui("Technical details")}
       </summary>
-      <div className="technical-reference">
-        <Label>
-          {label}
-          <Input aria-label={label} value={id} readOnly spellCheck={false} />
-        </Label>
-        <Button
-          type="button"
-          iconOnly
-          icon={<Copy />}
-          aria-label={ui("Copy {0} for {1}", { 0: label, 1: name })}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(id);
-              setMessage("ID copied.");
-            } catch {
-              setMessage("Copy unavailable. Select and copy the ID.");
-            }
-          }}
-        >
-          {ui("Copy ID")}
-        </Button>
-      </div>
+      {[{ id, label, name }, ...also].map((item) => (
+        <div className="technical-reference" key={item.label}>
+          <Label>
+            {item.label}
+            <Input
+              aria-label={item.label}
+              value={item.id}
+              readOnly
+              spellCheck={false}
+            />
+          </Label>
+          <Button
+            type="button"
+            iconOnly
+            icon={<Copy />}
+            aria-label={ui("Copy {0} for {1}", { 0: item.label, 1: item.name })}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(item.id);
+                setMessage("ID copied.");
+              } catch {
+                setMessage("Copy unavailable. Select and copy the ID.");
+              }
+            }}
+          >
+            {ui("Copy ID")}
+          </Button>
+        </div>
+      ))}
       {message && (
         <p className="muted small" role="status">
           {ui(message)}

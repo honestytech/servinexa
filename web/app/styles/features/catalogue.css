@@ -139,12 +139,20 @@
   color: var(--muted);
 }
 .app-code strong {
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--sx-font-mono);
   font-size: 1.5rem;
   letter-spacing: 1px;
   color: var(--colorBrandForeground1);
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+/* Environment names are words, not dialable codes: keep them in body text. */
+.app-code strong.app-code-label {
+  font-family: var(--sx-font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-align: end;
 }
 .app-card-meta {
   display: flex;

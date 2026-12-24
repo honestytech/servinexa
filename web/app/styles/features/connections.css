@@ -217,7 +217,7 @@
 }
 .api-method {
   flex-shrink: 0;
-  font-family: ui-monospace, monospace;
+  font-family: var(--sx-font-mono);
 }
 .api-method[data-method="POST"],
 .api-method[data-method="PUT"],
@@ -661,7 +661,7 @@
 .fui-FluentProvider .api-request-url input,
 .api-request-version input,
 .api-request-method select {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--sx-font-mono);
   font-size: 0.8125rem;
 }
 .fui-FluentProvider .api-request-method select {
@@ -810,7 +810,7 @@
   justify-self: start;
 }
 .api-request-panel textarea {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--sx-font-mono);
   font-size: 0.8125rem;
   line-height: 1.65;
   tab-size: 2;
@@ -878,7 +878,7 @@
   overflow: auto;
   font-size: 0.8125rem;
   line-height: 1.65;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--sx-font-mono);
 }
 .api-response-preview > p {
   margin: 0;
@@ -958,7 +958,7 @@
   color: var(--colorNeutralForeground2);
   background: var(--colorNeutralBackground2);
   text-align: end;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--sx-font-mono);
   font-size: 0.8125rem;
   line-height: 1.65;
 }

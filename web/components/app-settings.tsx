@@ -165,11 +165,13 @@ export default function AppSettings({
               id={app.id}
               label={ui("App ID")}
               name={app.name}
-            />
-            <TechnicalDetails
-              id={app.customer_id}
-              label={ui("Customer ID")}
-              name={identity.customer.name}
+              also={[
+                {
+                  id: app.customer_id,
+                  label: ui("Customer ID"),
+                  name: identity.customer.name,
+                },
+              ]}
             />
           </>
         )}
@@ -285,11 +287,17 @@ export default function AppSettings({
               <dd>v{app.published_version}</dd>
             </div>
           </dl>
-          <TechnicalDetails id={app.id} label={ui("App ID")} name={app.name} />
           <TechnicalDetails
-            id={app.customer_id}
-            label={ui("Customer ID")}
-            name={identity.customer.name}
+            id={app.id}
+            label={ui("App ID")}
+            name={app.name}
+            also={[
+              {
+                id: app.customer_id,
+                label: ui("Customer ID"),
+                name: identity.customer.name,
+              },
+            ]}
           />
         </Card>
       )}

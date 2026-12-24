@@ -161,6 +161,9 @@ export default function CustomerReview({
               {ui(member.role === "admin" ? "Developer" : member.role)}
             </p>
           ))}
+          {!selected.members.length && (
+            <p className="muted">{ui("No customer members recorded.")}</p>
+          )}
         </Card>
       </div>
     );
