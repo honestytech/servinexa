@@ -630,6 +630,36 @@ describe("guided starter draft recovery", () => {
     expect(failure).toBeInstanceOf(RecoveryEndedError);
     expect(failure).toMatchObject({ status: 409, application_id: appId });
   });
+  it("keeps the created app ID for an unconfirmed save of a document near the size limit", async () => {
+    const large = {
+      ...template,
+      canvas: {
+        ...(template as { canvas: object }).canvas,
+        notes: Array.from({ length: 1200 }, () => '"'.repeat(200)),
+      },
+    };
+    fixture(["network"]);
+    const base = globalThis.fetch as ReturnType<typeof vi.fn>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) =>
+        url.endsWith("/studio/templates")
+          ? new Response(JSON.stringify({ items: [large] }))
+          : base(url, init),
+      ),
+    );
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({
+      application_id: appId,
+      outcome: "unconfirmed",
+    });
+    expect((failure as DraftNotSavedError).attempt!.length).toBeGreaterThan(
+      262144,
+    );
+  });
   it("ends recovery only for the pending app's own 404", async () => {
     fixture([], { gone: true });
     await expect(

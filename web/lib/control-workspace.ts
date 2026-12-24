@@ -102,15 +102,20 @@ export class RecoveryEndedError extends ApiError {
 }
 
 /** Identity of one first-draft attempt, compared with what the server holds. */
+// Unbounded: the wrapper may exceed the document limit, and a throw here
+// would lose the created app ID needed for recovery.
 const draftAttempt = (document: ExperienceDocument, title: string) =>
-  canonicalJson({
-    definition: document.definition,
-    capabilities: document.capabilities,
-    canvas: document.canvas,
-    api_imports: document.api_imports ?? null,
-    api_connections: document.api_connections ?? null,
-    title,
-  });
+  canonicalJson(
+    {
+      definition: document.definition,
+      capabilities: document.capabilities,
+      canvas: document.canvas,
+      api_imports: document.api_imports ?? null,
+      api_connections: document.api_connections ?? null,
+      title,
+    },
+    false,
+  );
 
 export const canonicalWorkspace =
   process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true";

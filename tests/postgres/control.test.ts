@@ -787,6 +787,26 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
           })
         ).statusCode,
       ).toBe(422);
+      // Deleting every draft does not reopen the first-draft claim.
+      for (const row of (
+        await s.pool.query(
+          "SELECT id FROM studio_drafts WHERE application_id=$1",
+          [id],
+        )
+      ).rows as { id: string }[])
+        expect(
+          (
+            await request(
+              `/studio/apps/${id}/drafts/${row.id}`,
+              "editor",
+              undefined,
+              "DELETE",
+            )
+          ).statusCode,
+        ).toBe(200);
+      await expect(
+        s.control.saveDraft(actor, id, { ...first, title: "Delayed" }),
+      ).rejects.toMatchObject({ status: 409, code: "FIRST_DRAFT_CONFLICT" });
     } finally {
       await secondPool.end();
     }
