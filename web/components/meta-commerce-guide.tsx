@@ -19,6 +19,8 @@ const steps: {
   title: string;
   todo: string;
   waiting?: string;
+  /** Badge for the waiting state when it is not specifically a review wait. */
+  waitingLabel?: string;
 }[] = [
   {
     key: "connected",
@@ -29,8 +31,11 @@ const steps: {
     key: "reviewed",
     title: "Servinexa connection review",
     todo: "A Servinexa Operator reviews the connection and its route before commerce setup.",
+    // Not-ready can mean expired authorization or a disabled route, not only
+    // a pending review, so the guidance stays neutral.
     waiting:
-      "Waiting for a Servinexa Operator to review this connection and its route.",
+      "This connection is not ready for commerce. Its Meta authorization may have expired or been revoked, or its route may still need review: reconnect with Meta, or ask a Servinexa Operator to review the connection and its route.",
+    waitingLabel: "Not ready",
   },
   {
     key: "workflow",
@@ -102,7 +107,11 @@ export default function MetaCommerceGuide({
                       : "draft"
                 }
               >
-                {t(stateLabels[state])}
+                {t(
+                  state === "waiting" && step.waitingLabel
+                    ? step.waitingLabel
+                    : stateLabels[state],
+                )}
               </StatusBadge>
               {state !== "done" && (
                 <p>{t(state === "waiting" ? step.waiting! : step.todo)}</p>

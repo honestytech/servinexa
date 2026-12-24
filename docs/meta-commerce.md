@@ -127,7 +127,11 @@ Servinexa never chooses between catalogs or follows provider pagination:
 
 The permission-denial message also covers expired or revoked authorization.
 Studio discards a discovery result whose context differs from the loaded
-connection and asks for a reload instead.
+connection and asks for a reload instead. The server also re-checks the connection
+after a failed provider read, so a remap during the request never returns the
+previous account's "not linked" or "multiple catalogs" diagnosis. When
+`connection_ready` is false, the guide shows a neutral "Not ready" state
+covering expired or revoked authorization as well as route review.
 
 The catalog name is provider-authored and shown untranslated; the ID stays in
 collapsed Technical details. A manual catalog-ID field remains available as an
@@ -143,14 +147,19 @@ the customer enters the business name and contact details shown to shoppers;
 only the template's listed public string variables can change. Creating the app
 saves an ordinary Sandbox draft: nothing is published, promoted, bound or
 activated, and no provider call is made. If the first draft is rejected (for
-example, text that resembles a credential) or its outcome is unknown (network
-failure or server error), Studio keeps the created Sandbox app for the rest of
-the catalogue session, including after the dialog is closed, and the next
-Create finishes that same app rather than creating another. Its name and
-description are locked once created. Before saving again, Studio re-reads the
-app: an existing draft means the earlier save committed and is resolved without
-another save; an app with a published version is never reused. A rejection is
-reported as not saved, an unknown outcome as unconfirmed. All text stays editable later; advanced
+example, text that resembles a credential), it was not saved: Studio keeps the
+created Sandbox app for the rest of the catalogue session, including after the
+dialog is closed, and the corrected draft is saved in that same app, never a
+second one. Name and description are locked once the app exists. The corrected
+save is refused if a draft has appeared in the meantime.
+
+If the outcome is unknown (network failure, unreadable or server-error
+response), Studio never sends that draft again: a draft not yet visible may
+still commit. The form is locked, and the only action is to check whether the
+app holds a draft, which resolves recovery when it does. In either case the
+customer can stop recovery, which keeps the app in the catalogue to open and
+edit normally, and recovery ends by itself if the app is deleted or no longer
+empty. An app with a published version is never reused. All text stays editable later; advanced
 canvas editing is optional. The starter points shoppers to the merchant's
 existing Meta catalogue and states that a sent cart is a purchase request that
 does not confirm the order, reserve stock or take payment. It maps no native

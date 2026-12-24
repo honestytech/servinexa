@@ -68,10 +68,16 @@ export function applyTemplateChoices(
  * draft in this same empty app instead of creating another one.
  */
 export class DraftNotSavedError extends ApiError {
+  /**
+   * `rejected`: the server refused the draft, so it was not saved and a
+   * corrected save may be sent. `unconfirmed`: the outcome is unknown and the
+   * draft must never be sent again automatically; recovery only re-reads it.
+   */
   constructor(
     status: number,
     message: string,
     readonly application_id: string,
+    readonly outcome: "rejected" | "unconfirmed" = "rejected",
   ) {
     super(status, message);
     this.name = "DraftNotSavedError";
@@ -293,6 +299,7 @@ export class ControlWorkspace extends Api {
           error.status,
           controlMessage(error.message),
           error.application_id,
+          error.outcome,
         );
       if (error instanceof ApiError)
         throw new ApiError(error.status, controlMessage(error.message));
@@ -327,6 +334,7 @@ export class ControlWorkspace extends Api {
           template_application_id?: string;
           template_choices?: Record<string, string>;
           retry_application_id?: string;
+          retry_mode?: "save" | "reconcile";
           template?: number;
           menu?: MenuConfig;
           experience?: ExperienceDocument;
@@ -452,6 +460,46 @@ export class ControlWorkspace extends Api {
       };
     }
     if (route === "/apps" && method === "POST") {
+      let recovery: StudioApplication | undefined;
+      if (body?.retry_application_id) {
+        // Only an empty Sandbox app left by a failed first draft may be reused.
+        if (
+          !/^[a-f0-9]{32}$/.test(body.retry_application_id) ||
+          !["save", "reconcile"].includes(body.retry_mode ?? "")
+        )
+          throw new ApiError(422, "INVALID_REQUEST");
+        recovery = await this.control.request<StudioApplication>(
+          `/studio/apps/${body.retry_application_id}`,
+        );
+        const [versions, drafts] = await Promise.all([
+          this.control.versions(recovery.id),
+          this.control.drafts(recovery.id),
+        ]);
+        if (
+          recovery.environment !== "sandbox" ||
+          recovery.version !== 0 ||
+          versions.total
+        )
+          throw new ApiError(409, "This app already has a saved experience.");
+        if (body.retry_mode === "reconcile") {
+          // Never resend an unconfirmed save: a draft that is not visible yet
+          // may still commit, so recovery only reports what the server holds.
+          if (drafts.total) return this.applicationView(recovery);
+          throw new DraftNotSavedError(
+            503,
+            "No saved draft is visible in this app yet. Studio will not send the draft again because the first save may still complete. Check again later, or stop recovery and open the app to add its experience.",
+            recovery.id,
+            "unconfirmed",
+          );
+        }
+        // A rejected draft did not save; any draft now present came from
+        // elsewhere and must not be reported as this form's draft.
+        if (drafts.total)
+          throw new ApiError(
+            409,
+            "This app already has a saved draft. Open the app to review it.",
+          );
+      }
       let document: ExperienceDocument;
       if (body?.template_application_id) {
         const source = await this.latest(body.template_application_id);
@@ -469,37 +517,18 @@ export class ControlWorkspace extends Api {
           422,
           "Choose an experience or provide a starter menu.",
         );
-      let app: StudioApplication;
-      if (body?.retry_application_id) {
-        // Only an empty Sandbox app left by a failed first draft may be reused.
-        if (!/^[a-f0-9]{32}$/.test(body.retry_application_id))
-          throw new ApiError(422, "INVALID_REQUEST");
-        app = await this.control.request<StudioApplication>(
-          `/studio/apps/${body.retry_application_id}`,
-        );
-        const [versions, drafts] = await Promise.all([
-          this.control.versions(app.id),
-          this.control.drafts(app.id),
-        ]);
-        if (
-          app.environment !== "sandbox" ||
-          app.version !== 0 ||
-          versions.total
-        )
-          throw new ApiError(409, "This app already has a saved experience.");
-        // An earlier unconfirmed save did commit: resolve it, never save again.
-        if (drafts.total) return this.applicationView(app);
-      } else
-        app = await this.control.createApplication(
+      const app =
+        recovery ??
+        (await this.control.createApplication(
           body?.name ?? "",
           body?.description ?? "",
           "sandbox",
-        );
+        ));
       try {
         await this.control.saveDraft(app.id, document, app.name, 0);
       } catch (error) {
         // Only a definite client rejection is known not to have saved; any
-        // other failure is unconfirmed and is reconciled by the retry above.
+        // other failure is unconfirmed and is only ever reconciled, not resent.
         const rejected =
           error instanceof ApiError && error.status >= 400 && error.status < 500
             ? error
@@ -508,8 +537,9 @@ export class ControlWorkspace extends Api {
           rejected?.status ?? 503,
           rejected
             ? rejected.message
-            : "The draft outcome is unconfirmed; Studio will check this app before saving again.",
+            : "The draft outcome is unconfirmed. Studio will not send it again; it will only check whether this app received it.",
           app.id,
+          rejected ? "rejected" : "unconfirmed",
         );
       }
       return this.applicationView(app);

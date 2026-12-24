@@ -384,6 +384,15 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           code: expect.stringMatching(/^MANAGED_META_COMMERCE_(CONTEXT_CHANGED|NOT_READY)$/),
         });
         expect((await request(root(item) + "/binding/history", "admin")).json()).toEqual({items: [], total: 0});
+        // A remap during a failed read also discards the old account's diagnosis.
+        answer = async () => {
+          await fixture.pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}',to_jsonb(10)) WHERE id=$1`,
+            [item.account.connectionId]);
+          throw new MetaCatalogGraphError("META_CATALOG_NOT_LINKED");
+        };
+        await expect(service().discoverCatalog(admin, item.account, confirm)).rejects.toMatchObject({
+          code: expect.stringMatching(/^MANAGED_META_COMMERCE_(CONTEXT_CHANGED|NOT_READY)$/),
+        });
         // The HTTP adapter requires the same explicit confirmation before any provider call.
         expect((await request(root(item) + "/binding/catalog/discover", "admin", {})).json())
           .toMatchObject({error: "META_COMMERCE_CONFIRMATION_REQUIRED"});

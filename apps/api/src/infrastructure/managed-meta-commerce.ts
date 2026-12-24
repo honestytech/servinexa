@@ -269,10 +269,17 @@ export class ManagedMetaCommerceBindings {
       return managedCommerceContext(provider)!;
     };
     const context = await this.scoped(actor, scope, false, false, ready);
+    // A concurrent provider, route or app change discards the observation,
+    // including a provider failure, so stale diagnoses never read as current.
+    const unchanged = () => this.scoped(actor, scope, false, false, async (client, provider, app) => {
+      if (canonicalJson(await ready(client, provider, app)) !== canonicalJson(context))
+        reject(409, "MANAGED_META_COMMERCE_CONTEXT_CHANGED");
+    });
     let found: {catalogId: string; name: string | null};
     try {
       found = await discover!(scope, context);
     } catch (error) {
+      await unchanged();
       if (error instanceof ControlRejected) throw error;
       const code = error instanceof MetaCatalogGraphError ? error.code : "META_CATALOG_PROVIDER_REJECTED";
       return reject(code === "META_CATALOG_PERMISSION_DENIED" ? 403
@@ -280,11 +287,7 @@ export class ManagedMetaCommerceBindings {
       code === "META_CATALOG_REQUEST_REJECTED" || code === "META_CATALOG_CONFIGURATION_REJECTED" ||
         code === "META_CATALOG_ASSET_PROOF_REJECTED" ? "META_CATALOG_PROVIDER_REJECTED" : code);
     }
-    // A concurrent provider, route or app change discards the observation.
-    await this.scoped(actor, scope, false, false, async (client, provider, app) => {
-      if (canonicalJson(await ready(client, provider, app)) !== canonicalJson(context))
-        reject(409, "MANAGED_META_COMMERCE_CONTEXT_CHANGED");
-    });
+    await unchanged();
     return {context, catalog: {id: found.catalogId, name: found.name}, observed_at: this.options.clock()};
   }
   save(actor: ControlIdentity, scope: ManagedMetaScope, value: unknown) {

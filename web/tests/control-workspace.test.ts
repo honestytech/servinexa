@@ -551,16 +551,21 @@ describe("guided starter draft recovery", () => {
   }
   const drafts = (calls: string[]) =>
     calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`).length;
-  it("keeps the created empty app when the first draft is rejected and retries the draft there", async () => {
+  it("keeps the created empty app when the first draft is rejected and saves the corrected draft there", async () => {
     const calls = fixture([422]);
     const api = new ControlWorkspace("fixture-ui-token");
     const failure = await api
       .request("/apps", { name: "Shop", description: "", template: 0 })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(DraftNotSavedError);
-    expect(failure).toMatchObject({ status: 422, application_id: appId });
+    expect(failure).toMatchObject({
+      status: 422,
+      application_id: appId,
+      outcome: "rejected",
+    });
     await api.request("/apps", {
       retry_application_id: appId,
+      retry_mode: "save",
       name: "Shop",
       description: "",
       template: 0,
@@ -570,35 +575,62 @@ describe("guided starter draft recovery", () => {
     );
     expect(drafts(calls)).toBe(2);
   });
-  it("reports an unknown draft outcome as unconfirmed and resolves a draft that did commit without saving again", async () => {
-    let calls = fixture(["network"]);
-    const failure = await new ControlWorkspace("fixture-ui-token")
-      .request("/apps", { name: "Shop", template: 0 })
-      .catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(DraftNotSavedError);
-    expect(failure).toMatchObject({ status: 503, application_id: appId });
-    expect(String((failure as Error).message)).toMatch(/unconfirmed/);
-    calls = fixture([], { drafts: 1 });
+  it("refuses to report another draft as this form's corrected draft", async () => {
+    const calls = fixture([], { drafts: 1 });
     await expect(
       new ControlWorkspace("fixture-ui-token").request("/apps", {
         retry_application_id: appId,
-        name: "Shop",
-        template: 0,
-      }),
-    ).resolves.toMatchObject({ id: appId });
-    expect(drafts(calls)).toBe(0);
-    expect(calls).not.toContain("POST /studio/apps");
-  });
-  it("refuses to reuse an app that already has a published version", async () => {
-    const calls = fixture([], { versions: 1 });
-    await expect(
-      new ControlWorkspace("fixture-ui-token").request("/apps", {
-        retry_application_id: appId,
+        retry_mode: "save",
         name: "Shop",
         template: 0,
       }),
     ).rejects.toMatchObject({ status: 409 });
     expect(drafts(calls)).toBe(0);
-    expect(calls).not.toContain("POST /studio/apps");
   });
+  it("never resends an unconfirmed draft and only reconciles what the server holds", async () => {
+    let calls = fixture(["network"]);
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({
+      status: 503,
+      application_id: appId,
+      outcome: "unconfirmed",
+    });
+    calls = fixture([]);
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+      }),
+    ).rejects.toMatchObject({ status: 503, outcome: "unconfirmed" });
+    expect(drafts(calls)).toBe(0);
+    calls = fixture([], { drafts: 1 });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+      }),
+    ).resolves.toMatchObject({ id: appId });
+    expect(drafts(calls)).toBe(0);
+    expect(calls).not.toContain("POST /studio/apps");
+    expect(calls).not.toContain("GET /studio/templates");
+  });
+  it.each(["save", "reconcile"])(
+    "refuses to reuse an app that already has a published version (%s)",
+    async (mode) => {
+      const calls = fixture([], { versions: 1 });
+      await expect(
+        new ControlWorkspace("fixture-ui-token").request("/apps", {
+          retry_application_id: appId,
+          retry_mode: mode,
+          name: "Shop",
+          template: 0,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(drafts(calls)).toBe(0);
+      expect(calls).not.toContain("POST /studio/apps");
+    },
+  );
 });

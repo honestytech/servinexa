@@ -2180,6 +2180,16 @@ export const frenchMessages: Record<string, string> = {
     "Avant que les acheteurs l’utilisent, connectez votre catalogue à votre numéro WhatsApp dans Meta et vérifiez que le catalogue est visible et que le panier est activé pour ce numéro.",
   "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.":
     "L’application a été créée, mais son brouillon n’a pas été confirmé : {0} Corrigez les informations si nécessaire et sélectionnez à nouveau Créer pour terminer cette même application. Aucune autre application ne sera créée.",
-  "The draft outcome is unconfirmed; Studio will check this app before saving again.":
-    "Le résultat du brouillon n’est pas confirmé ; Studio vérifiera cette application avant tout nouvel enregistrement.",
+  "The draft outcome is unconfirmed. Studio will not send it again; it will only check whether this app received it.":
+    "Le résultat du brouillon n’est pas confirmé. Studio ne l’enverra pas à nouveau ; il vérifiera seulement si cette application l’a reçu.",
+  "No saved draft is visible in this app yet. Studio will not send the draft again because the first save may still complete. Check again later, or stop recovery and open the app to add its experience.":
+    "Aucun brouillon enregistré n’est encore visible dans cette application. Studio ne renverra pas le brouillon, car le premier enregistrement peut encore aboutir. Vérifiez plus tard, ou arrêtez la reprise et ouvrez l’application pour ajouter son expérience.",
+  "This app already has a saved draft. Open the app to review it.":
+    "Cette application a déjà un brouillon enregistré. Ouvrez l’application pour le vérifier.",
+  "Stop recovery": "Arrêter la reprise",
+  "Check saved draft": "Vérifier le brouillon enregistré",
+  "{0} was kept without a confirmed draft. Open it to check or add its experience.":
+    "{0} a été conservée sans brouillon confirmé. Ouvrez-la pour vérifier ou ajouter son expérience.",
+  "Recovery stopped. Reload the catalogue to see the current apps.":
+    "Reprise arrêtée. Rechargez le catalogue pour voir les applications actuelles.",
 };

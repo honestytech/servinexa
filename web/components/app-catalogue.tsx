@@ -30,6 +30,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { errorMessage, type ApplicationApi } from "../lib/api";
+import { ApiError } from "@servinexa/api-client";
 import { DraftNotSavedError } from "../lib/control-workspace";
 import {
   generateId,
@@ -72,6 +73,7 @@ export type PendingDraftApp = {
   name: string;
   description: string;
   reason: string;
+  outcome: "rejected" | "unconfirmed";
 };
 type ExperienceOption = {
   name: string;
@@ -101,6 +103,7 @@ export function CreateAppDialog({
   canonical = false,
   pending,
   onPending,
+  onAbandoned,
 }: {
   api: ApplicationApi;
   identity: Identity;
@@ -111,6 +114,8 @@ export function CreateAppDialog({
   /** An app created earlier whose first draft is not confirmed yet. */
   pending?: PendingDraftApp;
   onPending?: (pending: PendingDraftApp | undefined) => void;
+  /** Recovery stopped: the created app stays, without a confirmed draft. */
+  onAbandoned?: (app: Application | undefined) => void;
 }) {
   const { t: ui } = useLocale();
   const [name, setName] = useState(pending?.name ?? "");
@@ -124,6 +129,8 @@ export function CreateAppDialog({
   const [choiceValues, setChoiceValues] = useState<Record<string, string>>({});
   const [recoveryReason, setRecoveryReason] = useState(pending?.reason ?? "");
   const retryApplication = pending?.id ?? "";
+  // An unconfirmed save is only ever re-read, so its form stays locked.
+  const reconcile = pending?.outcome === "unconfirmed";
   const selectedExperience =
     experienceIndex === "" ? undefined : experiences[Number(experienceIndex)];
   const choiceKeys = guidedChoices(selectedExperience);
@@ -208,35 +215,60 @@ export function CreateAppDialog({
         ? experienceIndex !== "" &&
           choiceKeys.every((key) => !!choiceValues[key]?.trim())
         : starterReady && approved);
+  async function abandon() {
+    if (!pending || busy) return;
+    setBusy(true);
+    let app: Application | undefined;
+    try {
+      app = await api.request<Application>(`/apps/${pending.id}`);
+      if (app.customer_id !== identity.customer.id) app = undefined;
+    } catch {
+      app = undefined;
+    }
+    onPending?.(undefined);
+    setRecoveryReason("");
+    setBusy(false);
+    onAbandoned?.(app);
+  }
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (!(ready || reconcile) || busy) return;
     setBusy(true);
     setError("");
     try {
-      const app = await api.request<Application>("/apps", {
-        ...(retryApplication ? { retry_application_id: retryApplication } : {}),
-        name,
-        ...(!canonical ? { short_code: shortCode } : {}),
-        description,
-        ...(mode === "clone"
-          ? { template_application_id: template }
-          : mode === "experience"
-            ? {
-                template: Number(experienceIndex),
-                ...(choiceKeys.length
+      const app = await api.request<Application>(
+        "/apps",
+        reconcile
+          ? {
+              retry_application_id: retryApplication,
+              retry_mode: "reconcile",
+            }
+          : {
+              ...(retryApplication
+                ? { retry_application_id: retryApplication, retry_mode: "save" }
+                : {}),
+              name,
+              ...(!canonical ? { short_code: shortCode } : {}),
+              description,
+              ...(mode === "clone"
+                ? { template_application_id: template }
+                : mode === "experience"
                   ? {
-                      template_choices: Object.fromEntries(
-                        choiceKeys.map((key) => [
-                          key,
-                          choiceValues[key]!.trim(),
-                        ]),
-                      ),
+                      template: Number(experienceIndex),
+                      ...(choiceKeys.length
+                        ? {
+                            template_choices: Object.fromEntries(
+                              choiceKeys.map((key) => [
+                                key,
+                                choiceValues[key]!.trim(),
+                              ]),
+                            ),
+                          }
+                        : {}),
                     }
-                  : {}),
-              }
-            : { menu: starter }),
-      });
+                  : { menu: starter }),
+            },
+      );
       if (app.customer_id !== identity.customer.id)
         throw new Error(
           "Backend returned an app outside the current customer.",
@@ -255,9 +287,19 @@ export function CreateAppDialog({
             ? (pending?.description ?? description)
             : description,
           reason,
+          outcome: err.outcome,
         });
         setRecoveryReason(reason);
       } else {
+        // The pending app is gone or no longer empty: end recovery so Create
+        // can start a new app; transient failures keep it.
+        if (
+          retryApplication &&
+          err instanceof ApiError &&
+          [404, 409].includes(err.status)
+        ) {
+          onPending?.(undefined);
+        }
         setRecoveryReason("");
         setError(errorMessage(err));
       }
@@ -303,7 +345,7 @@ export function CreateAppDialog({
           )}
         </p>
         {canonical && <EnvironmentBadge environment="sandbox" />}
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || reconcile}>
           <Label>
             {ui("App name")}
             <Input
@@ -575,13 +617,23 @@ export function CreateAppDialog({
           >
             {ui("Cancel")}
           </Button>
-          <Button className="primary" disabled={!ready || busy}>
+          {pending && (
+            <Button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void abandon()}
+            >
+              {ui("Stop recovery")}
+            </Button>
+          )}
+          <Button className="primary" disabled={!(ready || reconcile) || busy}>
             {busy ? (
               <LoaderCircle size={16} className="spin" />
             ) : (
               <Plus size={16} />
             )}{" "}
-            {ui(" Create draft app")}
+            {ui(reconcile ? "Check saved draft" : " Create draft app")}
           </Button>
         </div>
       </form>
@@ -924,6 +976,19 @@ export default function AppCatalogue({
           )}
           pending={pendingDraft}
           onPending={setPendingDraft}
+          onAbandoned={(app) => {
+            if (app)
+              onApps([
+                app,
+                ...(apps || []).filter((item) => item.id !== app.id),
+              ]);
+            setCreateOpen(false);
+            setNotice(
+              app
+                ? `${app.name} was kept without a confirmed draft. Open it to check or add its experience.`
+                : "Recovery stopped. Reload the catalogue to see the current apps.",
+            );
+          }}
           onClose={() => setCreateOpen(false)}
           onCreated={(app) => {
             onApps([app, ...(apps || []).filter((item) => item.id !== app.id)]);

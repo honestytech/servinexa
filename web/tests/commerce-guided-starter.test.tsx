@@ -1,3 +1,4 @@
+import { ApiError } from "@servinexa/api-client";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonApi } from "@servinexa/api-client";
@@ -83,8 +84,9 @@ describe("guided WhatsApp shop setup", () => {
     expect(step("Connect your Meta business and number")).toHaveTextContent(
       "Done",
     );
+    expect(step("Servinexa connection review")).toHaveTextContent("Not ready");
     expect(step("Servinexa connection review")).toHaveTextContent(
-      "Waiting for review",
+      /authorization may have expired or been revoked.*reconnect with Meta/,
     );
     expect(
       step("Publish a workflow and save it as the WhatsApp candidate"),
@@ -577,6 +579,7 @@ describe("guided starter creation recovery", () => {
     fireEvent.click(
       screen.getByRole("button", {
         name: "Français — Passer l’interface en français",
+        hidden: true,
       }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -585,6 +588,7 @@ describe("guided starter creation recovery", () => {
     fireEvent.click(
       screen.getByRole("button", {
         name: "English — Switch interface to English",
+        hidden: true,
       }),
     );
     fireEvent.change(
@@ -599,10 +603,117 @@ describe("guided starter creation recovery", () => {
       "/apps",
       {
         retry_application_id: application,
+        retry_mode: "save",
         name: "Shop",
         description: "",
         template: 0,
       },
     ]);
   });
+
+  it("locks an unconfirmed first draft, only checks it and lets the customer stop recovery", async () => {
+    const identity: Identity = {
+      role: "admin",
+      can_edit: true,
+      can_publish: true,
+      ai_configured: false,
+      customer: { id: "owned-customer", name: "Owned customer" },
+    };
+    const request = vi.fn(async (path: string, body?: unknown) => {
+      if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
+      if (path === `/apps/${application}`)
+        return { id: application, customer_id: "owned-customer", name: "Shop" };
+      if (path === "/apps" && (body as { retry_mode?: string }).retry_mode)
+        throw new DraftNotSavedError(
+          503,
+          "No saved draft is visible in this app yet. Studio will not send the draft again because the first save may still complete. Check again later, or stop recovery and open the app to add its experience.",
+          application,
+          "unconfirmed",
+        );
+      throw new Error("Unexpected " + path);
+    });
+    const onPending = vi.fn();
+    const onAbandoned = vi.fn();
+    render(
+      <CreateAppDialog
+        api={{ request } as unknown as ApplicationApi}
+        identity={identity}
+        apps={[]}
+        canonical
+        pending={{
+          id: application,
+          name: "Shop",
+          description: "",
+          reason: "The draft outcome is unconfirmed.",
+          outcome: "unconfirmed",
+        }}
+        onPending={onPending}
+        onAbandoned={onAbandoned}
+        onClose={() => undefined}
+        onCreated={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: /App name/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Check saved draft/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /will not send the draft again/,
+    );
+    const appCalls = request.mock.calls.filter(([path]) => path === "/apps");
+    expect(appCalls).toEqual([
+      ["/apps", { retry_application_id: application, retry_mode: "reconcile" }],
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop recovery" }));
+    await waitFor(() =>
+      expect(onAbandoned).toHaveBeenCalledWith(
+        expect.objectContaining({ id: application }),
+      ),
+    );
+    expect(onPending).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each([404, 409])(
+    "ends recovery when the pending app is gone or no longer empty (%s)",
+    async (status) => {
+      const identity: Identity = {
+        role: "admin",
+        can_edit: true,
+        can_publish: true,
+        ai_configured: false,
+        customer: { id: "owned-customer", name: "Owned customer" },
+      };
+      const request = vi.fn(async (path: string) => {
+        if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
+        throw new ApiError(status, "Synthetic terminal failure.");
+      });
+      const onPending = vi.fn();
+      render(
+        <CreateAppDialog
+          api={{ request } as unknown as ApplicationApi}
+          identity={identity}
+          apps={[]}
+          canonical
+          pending={{
+            id: application,
+            name: "Shop",
+            description: "",
+            reason: "Rejected.",
+            outcome: "rejected",
+          }}
+          onPending={onPending}
+          onClose={() => undefined}
+          onCreated={() => undefined}
+        />,
+      );
+      await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
+      fireEvent.change(
+        screen.getByRole("combobox", { name: "Experience template" }),
+        { target: { value: "0" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+      expect(
+        await screen.findByText("Synthetic terminal failure."),
+      ).toBeInTheDocument();
+      expect(onPending).toHaveBeenLastCalledWith(undefined);
+    },
+  );
 });

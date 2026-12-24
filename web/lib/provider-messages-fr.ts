@@ -391,4 +391,7 @@ export const providerFrench: Record<string, string> = {
     "Après l’enregistrement, demandez l’activation. Un opérateur Servinexa approuve séparément la configuration et le parcours exacts.",
   "Ask a Servinexa Operator to review this exact setup and workflow. Check the current Production activation status on this page; this checklist does not confirm activation.":
     "Demandez à un opérateur Servinexa de vérifier cette configuration et ce parcours exacts. Consultez l’état actuel de l’activation Production sur cette page ; cette liste ne confirme pas l’activation.",
+  "This connection is not ready for commerce. Its Meta authorization may have expired or been revoked, or its route may still need review: reconnect with Meta, or ask a Servinexa Operator to review the connection and its route.":
+    "Cette connexion n’est pas prête pour le commerce. Son autorisation Meta a peut-être expiré ou été révoquée, ou sa route doit encore être vérifiée : reconnectez-vous avec Meta ou demandez à un opérateur Servinexa de vérifier la connexion et sa route.",
+  "Not ready": "Pas prête",
 };
