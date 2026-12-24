@@ -639,16 +639,28 @@ export async function registerControlPlane(
       {
         schema: {
           params: params(),
-          body: documentBody({ title: text(200), base_version: integer }),
+          body: body(
+            {
+              ...document,
+              title: text(200),
+              base_version: integer,
+              first_draft: { type: "boolean" },
+            },
+            ["definition", "capabilities", "canvas", "title", "base_version"],
+          ),
         },
       },
       async (request, reply) => {
         const result = await control.saveDraft(
           actor(request),
           ids(request).appId,
-          read<ExperienceDocument & { title: string; base_version: number }>(
-            request,
-          ),
+          read<
+            ExperienceDocument & {
+              title: string;
+              base_version: number;
+              first_draft?: boolean;
+            }
+          >(request),
         );
         reply.code(201);
         return result;

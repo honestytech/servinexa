@@ -31,6 +31,10 @@ import {
 } from "lucide-react";
 import { errorMessage, type ApplicationApi } from "../lib/api";
 import {
+  DraftNotSavedError,
+  RecoveryEndedError,
+} from "../lib/control-workspace";
+import {
   generateId,
   validateMenu,
   type Application,
@@ -39,7 +43,12 @@ import {
 } from "../lib/menu";
 import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { TemplateText } from "./template-text";
-import type { ApplicationEnvironment } from "@servinexa/contracts";
+import {
+  parseExperience,
+  parseJson,
+  type ApplicationEnvironment,
+  type StudioTemplateGuide,
+} from "@servinexa/contracts";
 import {
   appEnvironment,
   EnvironmentBadge,
@@ -50,13 +59,54 @@ import {
   providerGuidance,
 } from "./application-environment";
 
-function CreateAppDialog({
+/** Localized labels for the source-owned business choices a guided starter exposes. */
+const guidedChoiceLabels: Record<string, { label: string; hint: string }> = {
+  business_name: {
+    label: "Business name shown to shoppers",
+    hint: "For example, the name customers know you by.",
+  },
+  contact_details: {
+    label: "Contact details shown to shoppers",
+    hint: "Phone, email or opening hours customers can use to reach you.",
+  },
+};
+export type PendingDraftApp = {
+  id: string;
+  name: string;
+  description: string;
+  reason: string;
+  outcome: "rejected" | "unconfirmed";
+  attempt?: string;
+};
+type ExperienceOption = {
+  name: string;
+  definition?: string;
+  guide?: StudioTemplateGuide;
+};
+function guidedChoices(option: ExperienceOption | undefined) {
+  if (!option?.guide || !option.definition) return [];
+  try {
+    const variables = parseExperience(parseJson(option.definition)).variables;
+    return option.guide.choices.filter(
+      (key) =>
+        Object.hasOwn(guidedChoiceLabels, key) &&
+        variables[key]?.type === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function CreateAppDialog({
   api,
   identity,
   apps,
   onClose,
   onCreated,
   canonical = false,
+  pending,
+  onPending,
+  onAbandoned,
 }: {
   api: ApplicationApi;
   identity: Identity;
@@ -64,21 +114,34 @@ function CreateAppDialog({
   onClose: () => void;
   onCreated: (app: Application) => void;
   canonical?: boolean;
+  /** An app created earlier whose first draft is not confirmed yet. */
+  pending?: PendingDraftApp;
+  onPending?: (pending: PendingDraftApp | undefined) => void;
+  /** Recovery stopped: the created app stays, without a confirmed draft. */
+  onAbandoned?: (app: Application | undefined, message?: string) => void;
 }) {
   const { t: ui } = useLocale();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(pending?.name ?? "");
   const [shortCode, setShortCode] = useState("");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(pending?.description ?? "");
   const [mode, setMode] = useState<"clone" | "starter" | "experience">(
     canonical ? "experience" : apps.length ? "clone" : "starter",
   );
-  const [experiences, setExperiences] = useState<{ name: string }[]>([]);
+  const [experiences, setExperiences] = useState<ExperienceOption[]>([]);
   const [experienceIndex, setExperienceIndex] = useState("");
+  const [choiceValues, setChoiceValues] = useState<Record<string, string>>({});
+  const [recoveryReason, setRecoveryReason] = useState(pending?.reason ?? "");
+  const retryApplication = pending?.id ?? "";
+  // An unconfirmed save is only ever re-read, so its form stays locked.
+  const reconcile = pending?.outcome === "unconfirmed";
+  const selectedExperience =
+    experienceIndex === "" ? undefined : experiences[Number(experienceIndex)];
+  const choiceKeys = guidedChoices(selectedExperience);
   useEffect(() => {
     let active = true;
     if (canonical)
       void api
-        .request<{ items: { name: string }[] }>("/templates")
+        .request<{ items: ExperienceOption[] }>("/templates")
         .then((result) => {
           if (active) {
             setExperiences(result.items);
@@ -152,31 +215,101 @@ function CreateAppDialog({
             app.id === template && app.customer_id === identity.customer.id,
         )
       : mode === "experience"
-        ? experienceIndex !== ""
+        ? experienceIndex !== "" &&
+          choiceKeys.every((key) => !!choiceValues[key]?.trim())
         : starterReady && approved);
+  /** Ends recovery after exposing the existing app in the catalogue. */
+  async function endRecovery(id: string, message?: string) {
+    let app: Application | undefined;
+    try {
+      app = await api.request<Application>(`/apps/${id}`);
+      if (app.customer_id !== identity.customer.id) app = undefined;
+    } catch {
+      app = undefined;
+    }
+    onPending?.(undefined);
+    setRecoveryReason("");
+    onAbandoned?.(app, message);
+  }
+  async function abandon() {
+    if (!pending || busy) return;
+    setBusy(true);
+    try {
+      await endRecovery(pending.id);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (!(ready || reconcile) || busy) return;
     setBusy(true);
     setError("");
     try {
-      const app = await api.request<Application>("/apps", {
-        name,
-        ...(!canonical ? { short_code: shortCode } : {}),
-        description,
-        ...(mode === "clone"
-          ? { template_application_id: template }
-          : mode === "experience"
-            ? { template: Number(experienceIndex) }
-            : { menu: starter }),
-      });
+      const app = await api.request<Application>(
+        "/apps",
+        reconcile
+          ? {
+              retry_application_id: retryApplication,
+              retry_mode: "reconcile",
+              ...(pending?.attempt ? { retry_attempt: pending.attempt } : {}),
+            }
+          : {
+              ...(retryApplication
+                ? { retry_application_id: retryApplication, retry_mode: "save" }
+                : {}),
+              name,
+              ...(!canonical ? { short_code: shortCode } : {}),
+              description,
+              ...(mode === "clone"
+                ? { template_application_id: template }
+                : mode === "experience"
+                  ? {
+                      template: Number(experienceIndex),
+                      ...(choiceKeys.length
+                        ? {
+                            template_choices: Object.fromEntries(
+                              choiceKeys.map((key) => [
+                                key,
+                                choiceValues[key]!.trim(),
+                              ]),
+                            ),
+                          }
+                        : {}),
+                    }
+                  : { menu: starter }),
+            },
+      );
       if (app.customer_id !== identity.customer.id)
         throw new Error(
           "Backend returned an app outside the current customer.",
         );
+      onPending?.(undefined);
+      setRecoveryReason("");
       onCreated(app);
     } catch (err) {
-      setError(errorMessage(err));
+      if (err instanceof DraftNotSavedError) {
+        // Kept by the parent so closing and reopening resumes this same app.
+        const reason = errorMessage(err);
+        onPending?.({
+          id: err.application_id,
+          name: retryApplication ? (pending?.name ?? name) : name,
+          description: retryApplication
+            ? (pending?.description ?? description)
+            : description,
+          reason,
+          outcome: err.outcome,
+          ...(err.attempt ? { attempt: err.attempt } : {}),
+        });
+        setRecoveryReason(reason);
+      } else if (err instanceof RecoveryEndedError) {
+        // Only the pending app's own terminal state ends recovery; the app is
+        // shown in the catalogue first. Other failures keep recovery.
+        await endRecovery(err.application_id, errorMessage(err));
+      } else {
+        setRecoveryReason("");
+        setError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -219,12 +352,13 @@ function CreateAppDialog({
           )}
         </p>
         {canonical && <EnvironmentBadge environment="sandbox" />}
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || reconcile}>
           <Label>
             {ui("App name")}
             <Input
               value={name}
               maxLength={120}
+              readOnly={!!retryApplication}
               onChange={(event) => {
                 setName(event.target.value);
                 setApproved(false);
@@ -264,6 +398,7 @@ function CreateAppDialog({
               rows={2}
               maxLength={1000}
               value={description}
+              readOnly={!!retryApplication}
               onChange={(event) => setDescription(event.target.value)}
             />
           </Label>
@@ -321,7 +456,10 @@ function CreateAppDialog({
                   aria-label={ui("Experience template")}
                   value={experienceIndex}
                   required
-                  onChange={(event) => setExperienceIndex(event.target.value)}
+                  onChange={(event) => {
+                    setExperienceIndex(event.target.value);
+                    setChoiceValues({});
+                  }}
                 >
                   <option value="">
                     {ui("Choose an experience template")}
@@ -333,6 +471,38 @@ function CreateAppDialog({
                   ))}
                 </Select>
               </Label>
+              {selectedExperience?.guide?.kind === "whatsapp_commerce" && (
+                <div className="starter-fields">
+                  <h3>{ui("Your business details")}</h3>
+                  <p className="muted small">
+                    {ui(
+                      "This WhatsApp shop starter points shoppers to your existing Meta catalog and explains that a sent cart is a purchase request, not a confirmed order, stock reservation or payment. You can change all text later; advanced canvas editing is optional.",
+                    )}
+                  </p>
+                  <p className="muted small">
+                    {ui(
+                      "Before shoppers use it, connect your catalog to your WhatsApp number in Meta and make sure the catalog is visible and the cart is enabled for that number.",
+                    )}
+                  </p>
+                  {choiceKeys.map((key) => (
+                    <Label key={key}>
+                      {ui(guidedChoiceLabels[key]!.label)}
+                      <Input
+                        required
+                        maxLength={256}
+                        value={choiceValues[key] ?? ""}
+                        placeholder={ui(guidedChoiceLabels[key]!.hint)}
+                        onChange={(event) =>
+                          setChoiceValues((current) => ({
+                            ...current,
+                            [key]: event.target.value,
+                          }))
+                        }
+                      />
+                    </Label>
+                  ))}
+                </div>
+              )}
               <p className="muted small">
                 {ui(
                   "Templates create independent editable drafts. Configure your content, prices and API integrations before use. No real request or payment is sent when creating an app.",
@@ -431,6 +601,16 @@ function CreateAppDialog({
             </>
           )}
         </fieldset>
+        {recoveryReason && (
+          <div className="inline-error" role="alert">
+            {ui(
+              reconcile
+                ? "The app was created, but Studio could not confirm its draft: {0} Select Check saved draft to see whether it arrived, or stop recovery. Nothing will be sent again."
+                : "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.",
+              { 0: ui(recoveryReason) },
+            )}
+          </div>
+        )}
         {error && (
           <div className="inline-error" role="alert">
             {ui(error)}
@@ -446,13 +626,23 @@ function CreateAppDialog({
           >
             {ui("Cancel")}
           </Button>
-          <Button className="primary" disabled={!ready || busy}>
+          {pending && (
+            <Button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void abandon()}
+            >
+              {ui("Stop recovery")}
+            </Button>
+          )}
+          <Button className="primary" disabled={!(ready || reconcile) || busy}>
             {busy ? (
               <LoaderCircle size={16} className="spin" />
             ) : (
               <Plus size={16} />
             )}{" "}
-            {ui(" Create draft app")}
+            {ui(reconcile ? "Check saved draft" : " Create draft app")}
           </Button>
         </div>
       </form>
@@ -501,6 +691,7 @@ export default function AppCatalogue({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<PendingDraftApp>();
   const setNotice = useNotification();
   const generation = useRef(0);
   const onAppsRef = useRef(onApps);
@@ -792,6 +983,22 @@ export default function AppCatalogue({
               app.customer_id === identity.customer.id &&
               (!canonical || appEnvironment(app) === "sandbox"),
           )}
+          pending={pendingDraft}
+          onPending={setPendingDraft}
+          onAbandoned={(app, message) => {
+            if (app)
+              onApps([
+                app,
+                ...(apps || []).filter((item) => item.id !== app.id),
+              ]);
+            setCreateOpen(false);
+            setNotice(
+              message ??
+                (app
+                  ? `${app.name} was kept without a confirmed draft. Open it to check or add its experience.`
+                  : "Recovery stopped. Reload the catalogue to see the current apps."),
+            );
+          }}
           onClose={() => setCreateOpen(false)}
           onCreated={(app) => {
             onApps([app, ...(apps || []).filter((item) => item.id !== app.id)]);

@@ -78,10 +78,106 @@ managed-commerce schema and protected managed routing are configured, **Managed
 WhatsApp commerce setup** lets the workspace Developer save the catalog
 association and whether submitted-cart requests may be collected.
 
-This is the intermediate configuration surface, not the final guided Meta
-onboarding or a supplied commerce starter workflow. It does not discover or
-verify catalog ownership. A catalog ID entered here is a proposed association,
-not proof that Meta permits its use.
+### Guided setup and the WhatsApp shop starter
+
+The setup panel shows an ordered checklist derived only from confirmed server
+state: connected Meta account and number (customer
+[Embedded Signup](meta-embedded-signup.md), where the customer picks their
+existing business and number in Meta's own window); Servinexa connection review
+(the view's `connection_ready`: provider approval, expiry and active managed
+route, independent of the viewer's role and of publication; absent means
+unknown); a publication of this Production app saved as the WhatsApp candidate
+(a starter is created in Sandbox and must be promoted to a separate Production
+app and published there); a catalog returned by discovery for the current
+connection context (manual or previously saved IDs stay unverified); the
+cart-collection choice (done only once a matching choice, on or off, is saved); the saved draft proposal for the selected candidate;
+and a request for separate Operator activation. The checklist never marks
+activation done, because a retained routing projection is not current
+execution authority; the Production activation status on the same page remains
+authoritative. It never performs or tests a step, and it states that seller
+order decisions, shopper status messages and payments are not available.
+
+Catalog visibility and cart enablement on the number are independent Meta
+phone settings that managed connections cannot read or change here. The guide
+tells the customer to confirm them in Meta. Catalog-only setup does not record
+sent carts; the guide asks the Developer to enable submitted-cart collection
+explicitly when using the cart starter, and never enables it automatically.
+
+**Find my connected catalog** replaces typing a catalog ID. After the Developer
+confirms, `POST …/providers/:id/commerce/binding/catalog/discover` with exactly
+`{"confirmProviderCalls":true}` makes one bounded, read-only
+`GET /<WABA>/product_catalogs?fields=id,name&limit=2` request with this
+connection's own saved credential. No operator credential, publication grant
+or Sandbox quota is used. The connection must be eligible to save a proposal
+(Developer, active Production app, approved unexpired provider revision, active
+managed route); otherwise `MANAGED_META_COMMERCE_NOT_READY`. No database lock is
+held across the request, and the scope/context is rechecked afterwards
+(`MANAGED_META_COMMERCE_CONTEXT_CHANGED` discards the observation). The result
+`{context,catalog:{id,name},observed_at}` is **not persisted**: it only fills the
+unsaved form, and saving remains the separate local proposal described below.
+Servinexa never chooses between catalogs or follows provider pagination:
+
+| Meta answer | Code | Customer action |
+| --- | --- | --- |
+| No connected catalog | `META_CATALOG_NOT_LINKED` (409) | Connect the existing catalog to the WhatsApp account in Commerce Manager |
+| More than one, or paginated | `META_CATALOG_MULTIPLE_LINKED` (409) | Keep only the catalog to sell from connected |
+| Permission denial | `META_CATALOG_PERMISSION_DENIED` (403) | Grant catalog access to the Servinexa app in Meta Business settings |
+| Malformed or other failure | `META_CATALOG_PROVIDER_REJECTED` (502) | Retry later; nothing was saved |
+| Saved credential unusable | `PROVIDER_RUNTIME_SCOPE_DENIED` / `PROVIDER_CREDENTIAL_UNAVAILABLE` | Reconnect with Meta or ask an Operator to review the connection |
+
+The permission-denial message also covers expired or revoked authorization.
+Studio discards a discovery result whose context differs from the loaded
+connection and asks for a reload instead. The server also re-checks the connection
+after a failed provider read, so a remap during the request never returns the
+previous account's "not linked" or "multiple catalogs" diagnosis. When
+`connection_ready` is false, the guide shows a neutral "Not ready" state
+covering expired or revoked authorization as well as route review.
+
+The catalog name is provider-authored and shown untranslated; the ID stays in
+collapsed Technical details. A manual catalog-ID field remains available as an
+advanced, collapsed fallback. Discovery is an observation at one point in time,
+not activation authority: later activation and every native send still re-prove
+catalog access and the WABA association. Meta permissions such as
+`catalog_management` and the business asset assignment remain external
+prerequisites that this request cannot grant.
+
+**Create app > Experience template > WhatsApp shop (EN) / Boutique WhatsApp
+(FR)** is a Servinexa-authored, capability-free menu starter. Before creation,
+the customer enters the business name and contact details shown to shoppers;
+only the template's listed public string variables can change. Creating the app
+saves an ordinary Sandbox draft: nothing is published, promoted, bound or
+activated, and no provider call is made. If the first draft is rejected (for
+example, text that resembles a credential), it was not saved: Studio keeps the
+created Sandbox app for the rest of the catalogue session, including after the
+dialog is closed, and the corrected draft is saved in that same app, never a
+second one. Name and description are locked once the app exists. The corrected
+save is refused if a draft has appeared in the meantime.
+
+Every first-draft insert carries `first_draft: true`; the control plane
+refuses it with `409 FIRST_DRAFT_CONFLICT` if the app already holds any draft,
+checked under the same application row lock as the insert, so two tabs cannot
+both create a first draft.
+
+If the outcome is unknown (network failure, unreadable or server-error
+response), Studio never sends that draft again: a draft not yet visible may
+still commit. The form is locked, and the only action is to check whether the
+app holds a draft identical to this attempt (same document and title), which
+resolves recovery. A different draft is never reported as this starter: Studio
+ends recovery and asks the customer to open the app and review it. In either case the
+customer can stop recovery, which keeps the app in the catalogue to open and
+edit normally, and recovery ends by itself only for the pending app's own
+terminal state (deleted, published or holding another draft), after the app is
+shown in the catalogue. Other failures, such as a missing clone source, keep
+recovery. An app with a published version is never reused. All text stays editable later; advanced
+canvas editing is optional. The starter points shoppers to the merchant's
+existing Meta catalogue and states that a sent cart is a purchase request that
+does not confirm the order, reserve stock or take payment. It maps no native
+catalogue presentations and contains no seller-decision, notification or
+payment steps. The guide metadata is presentation-only and is never read by the
+Runtime. Existing template indexes are unchanged; the starters are appended.
+
+A saved catalog ID remains a proposed association, not proof that Meta permits
+its use.
 
 Each explicit save captures the current provider revision, Meta assets, candidate
 binding and publication. It requires the current proposal revision and explicit

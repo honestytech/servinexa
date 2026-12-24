@@ -17,6 +17,8 @@ import { PostgresMetaOnboardingWriter } from "../infrastructure/meta-onboarding-
 import { MetaOnboardingGraphClient } from "../infrastructure/meta-onboarding-graph.js";
 import { ManagedMetaCommerceBindings, ManagedMetaCommerceProposals } from "../infrastructure/managed-meta-commerce.js";
 import type { PostgresMetaNumberTransfers } from "../infrastructure/meta-number-transfer.js";
+import { MetaCatalogGraphClient } from "../infrastructure/meta-catalog-graph.js";
+import { PostgresProviderSecrets } from "../infrastructure/provider-secrets.js";
 
 export function createScopedActivation(options: {
   pool: Pool; config: ProductionConfig; legacy: PostgresProductionRepository; clock(): number;
@@ -41,6 +43,22 @@ export function createScopedActivation(options: {
     clock, revalidate,
     staticConnection: scope => !!config.metaWorkflow?.connections.some(item => item.tenant_id === scope.tenantId &&
       item.application_id === scope.applicationId && item.provider_connection_id === scope.connectionId),
+    discoverCatalog: async (scope, context) => {
+      // The customer's own saved connection credential; no operator credential or grant is borrowed.
+      const token = await new PostgresProviderSecrets(pool, config.executionKey, clock).resolve({
+        tenant: scope.tenantId, application: scope.applicationId, connection: scope.connectionId,
+        revision: context.provider_revision, environment: "production",
+      }, "access_token", {
+        provider: "meta_cloud", requiredSlots: ["access_token"],
+        assets: {app_id: context.app_id, waba_id: context.waba_id,
+          phone_number_id: context.phone_number_id, graph_version: context.graph_version},
+      });
+      const found = await new MetaCatalogGraphClient({
+        graphVersion: context.graph_version, graphAddresses: config.managedMeta!.graph_addresses,
+        approvalReference: "managed-meta-commerce-discovery",
+      }).discoverLinkedCatalog(context.waba_id, token);
+      return {catalogId: found.catalogId, name: found.name};
+    },
   }) : undefined;
   const authority = new PostgresProductionGrantAuthority({
     pool, catalog, staticConnections: config.metaWorkflow?.connections ?? [], clock, revalidate,

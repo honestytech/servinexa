@@ -23,6 +23,8 @@ export type MetaCatalogGraphErrorCode =
   | "META_CATALOG_REQUEST_REJECTED"
   | "META_CATALOG_PERMISSION_DENIED"
   | "META_CATALOG_ASSET_PROOF_REJECTED"
+  | "META_CATALOG_NOT_LINKED"
+  | "META_CATALOG_MULTIPLE_LINKED"
   | "META_CATALOG_PROVIDER_REJECTED";
 
 export class MetaCatalogGraphError extends Error {
@@ -210,6 +212,43 @@ export class MetaCatalogGraphClient {
       (linked.paging !== undefined && object(linked.paging).next !== undefined)
     )
       fail("META_CATALOG_ASSET_PROOF_REJECTED");
+  }
+
+  /**
+   * Read-only discovery of the one catalog Meta reports as connected to this
+   * WhatsApp account. Zero or several catalogs fail with actionable codes;
+   * Servinexa never chooses between catalogs or follows provider pagination.
+   */
+  async discoverLinkedCatalog(
+    wabaId: string,
+    token: string,
+  ): Promise<{ catalogId: string; name: string | null; graphVersion: string }> {
+    if (
+      !asset(wabaId) ||
+      typeof token !== "string" ||
+      !/^[A-Za-z0-9_-]{16,4096}$(?![\s\S])/.test(token)
+    )
+      fail("META_CATALOG_REQUEST_REJECTED");
+    const linked = await this.request(
+      token,
+      `${wabaId}/product_catalogs`,
+      new URLSearchParams({ fields: "id,name", limit: "2" }),
+      AbortSignal.timeout(8000),
+    );
+    if (!Array.isArray(linked.data))
+      return fail("META_CATALOG_PROVIDER_REJECTED");
+    const more =
+      linked.paging !== undefined && object(linked.paging).next !== undefined;
+    if (linked.data.length > 1 || more) return fail("META_CATALOG_MULTIPLE_LINKED");
+    if (!linked.data.length) return fail("META_CATALOG_NOT_LINKED");
+    const item = object(linked.data[0]);
+    if (!asset(item.id) || (item.name !== undefined && !text(item.name, 200)))
+      return fail("META_CATALOG_PROVIDER_REJECTED");
+    return {
+      catalogId: item.id,
+      name: typeof item.name === "string" ? item.name : null,
+      graphVersion: this.config.graphVersion,
+    };
   }
 
   async verifyLinkedCatalog(

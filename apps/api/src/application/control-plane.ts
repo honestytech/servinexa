@@ -267,12 +267,23 @@ export class ControlPlane {
       base_version: number;
       id?: string;
       revision?: number;
+      /** Insert only if the app has no draft yet, checked under the app lock. */
+      first_draft?: boolean;
     },
   ) {
     return this.workspace(
       actor,
       appId,
       (workspace) => {
+        // A first draft requires an app that never held one. Durable deletion
+        // audit counts too, so deleting a draft cannot reopen the claim.
+        if (
+          source.first_draft === true &&
+          (source.id ||
+            workspace.drafts.length ||
+            workspace.audit.some((entry) => entry.action === "draft.deleted"))
+        )
+          throw new ControlRejected(409, "FIRST_DRAFT_CONFLICT");
         const document = this.document(source);
         this.#public(source.title);
         if (!source.title.trim())

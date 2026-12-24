@@ -121,6 +121,12 @@ export class MetaCommerce {
       tenantId: requireRole(actor, true, true), applicationId: application, connectionId: connection,
     }, value);
   }
+  discoverBindingCatalog(actor: ControlIdentity, application: string, connection: string, value: unknown) {
+    if (!this.managed?.bindings) throw new ControlRejected(503, "MANAGED_META_COMMERCE_DISABLED");
+    return this.managed.bindings.discoverCatalog(actor, {
+      tenantId: requireRole(actor, true, true), applicationId: application, connectionId: connection,
+    }, value);
+  }
   bindingHistory(actor: ControlIdentity, application: string, connection: string, query: Record<string, unknown> = {},
     tenant = actor.tenant_id, operator = false) {
     if (!this.managed?.bindings) throw new ControlRejected(503, "MANAGED_META_COMMERCE_DISABLED");

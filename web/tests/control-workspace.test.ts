@@ -6,7 +6,12 @@ import {
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
-import { ControlWorkspace, displayMenu } from "../lib/control-workspace";
+import {
+  ControlWorkspace,
+  DraftNotSavedError,
+  RecoveryEndedError,
+  displayMenu,
+} from "../lib/control-workspace";
 
 const appId = "a".repeat(32),
   draftId = "d".repeat(32);
@@ -88,7 +93,9 @@ describe("legacy customer UI canonical transport", () => {
       },
     });
     expect(
-      await new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+      await new ControlWorkspace("fixture-ui-token", appId).request(
+        "/overview",
+      ),
     ).toEqual({
       requests_total: 12,
       sessions_total: 4,
@@ -96,49 +103,61 @@ describe("legacy customer UI canonical transport", () => {
       counter_scope: "selected_app_local_ussd",
     });
   });
-  it.each([401, 403, 503])("does not hide usage failures as an unconfigured channel (%s)", async (status) => {
-    const fetcher = vi.fn(async (url: string) =>
-    url.endsWith("/usage")
-      ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
-          status,
-        })
-      : new Response(JSON.stringify(app)),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-    new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
-    ).rejects.toMatchObject({ status });
-  });
-  it.each([false, true])("preserves explicit native candidate support without deriving execution approval (%s)", async (native) => {
-    backend({
-    "GET /platform/me": {
-      role: "admin",
-      tenant_id: "default",
-      ...(native ? {
-        native_ussd_configured: true,
-        scoped_production_configured: true,
-        meta_onboarding_configured: true,
-      } : {}),
+  it.each([401, 403, 503])(
+    "does not hide usage failures as an unconfigured channel (%s)",
+    async (status) => {
+      const fetcher = vi.fn(async (url: string) =>
+        url.endsWith("/usage")
+          ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
+              status,
+            })
+          : new Response(JSON.stringify(app)),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      await expect(
+        new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+      ).rejects.toMatchObject({ status });
     },
-    "GET /platform/onboarding": {
-      profile: { name: "Native candidate workspace" },
-      production_configured: true,
-      production_allowed: false,
+  );
+  it.each([false, true])(
+    "preserves explicit native candidate support without deriving execution approval (%s)",
+    async (native) => {
+      backend({
+        "GET /platform/me": {
+          role: "admin",
+          tenant_id: "default",
+          ...(native
+            ? {
+                native_ussd_configured: true,
+                scoped_production_configured: true,
+                meta_onboarding_configured: true,
+              }
+            : {}),
+        },
+        "GET /platform/onboarding": {
+          profile: { name: "Native candidate workspace" },
+          production_configured: true,
+          production_allowed: false,
+        },
+      });
+      const identity = await new ControlWorkspace("fixture-admin").request<{
+        native_ussd_configured?: true;
+        scoped_production_configured?: true;
+        meta_onboarding_configured?: true;
+        production_allowed: boolean;
+      }>("/me");
+      expect(identity).toMatchObject({
+        production_allowed: false,
+      });
+      expect(identity.native_ussd_configured).toBe(native ? true : undefined);
+      expect(identity.scoped_production_configured).toBe(
+        native ? true : undefined,
+      );
+      expect(identity.meta_onboarding_configured).toBe(
+        native ? true : undefined,
+      );
     },
-    });
-    const identity = await new ControlWorkspace("fixture-admin").request<{
-    native_ussd_configured?: true;
-    scoped_production_configured?: true;
-    meta_onboarding_configured?: true;
-    production_allowed: boolean;
-    }>("/me");
-    expect(identity).toMatchObject({
-    production_allowed: false,
-    });
-    expect(identity.native_ussd_configured).toBe(native ? true : undefined);
-    expect(identity.scoped_production_configured).toBe(native ? true : undefined);
-    expect(identity.meta_onboarding_configured).toBe(native ? true : undefined);
-  });
+  );
   it("preserves collect/action definitions, capability contracts, public API evidence and canvas through draft saving", async () => {
     const capability = parseCapability(fixture.capabilities[0]);
     const authored = {
@@ -488,4 +507,242 @@ describe("legacy customer UI canonical transport", () => {
     }>("/audit");
     expect(response.items[0].details).toEqual(details);
   });
+});
+
+describe("guided starter draft recovery", () => {
+  const template = {
+    ...document,
+    name: "Synthetic guided starter",
+    responses: {},
+  };
+  const created = { ...app, environment: "sandbox" };
+  type Outcome = number | "network";
+  function fixture(
+    outcomes: Outcome[],
+    existing: {
+      drafts?: number;
+      versions?: number;
+      items?: unknown[];
+      gone?: boolean;
+    } = {},
+  ) {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    sent = bodies;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
+        calls.push(key);
+        const json = (value: unknown, status = 200) =>
+          new Response(JSON.stringify(value), { status });
+        if (key === "GET /studio/templates") return json({ items: [template] });
+        if (key === "POST /studio/apps") return json(created, 201);
+        if (key === `GET /studio/apps/${appId}`)
+          return existing.gone
+            ? json({ error: "NOT_FOUND" }, 404)
+            : json(created);
+        if (key === `GET /studio/apps/${appId}/versions?offset=0`)
+          return json(page(existing.versions ? [{ id: "v", version: 1 }] : []));
+        if (key === `GET /studio/apps/${appId}/drafts?offset=0`)
+          return json(page(existing.items ?? (existing.drafts ? [draft] : [])));
+        if (key === `POST /studio/apps/${appId}/drafts`) {
+          bodies.push(JSON.parse(String(init.body)));
+          const outcome = outcomes.shift() ?? 201;
+          if (outcome === "network")
+            throw new TypeError("synthetic network failure");
+          return json(
+            outcome === 201 ? draft : { error: "SECRET_PAYLOAD" },
+            outcome,
+          );
+        }
+        throw new Error("Unexpected canonical request: " + key);
+      }),
+    );
+    return calls;
+  }
+  let sent: unknown[] = [];
+  const drafts = (calls: string[]) =>
+    calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`).length;
+  it("keeps the created empty app when the first draft is rejected and saves the corrected draft there", async () => {
+    const calls = fixture([422]);
+    const api = new ControlWorkspace("fixture-ui-token");
+    const failure = await api
+      .request("/apps", { name: "Shop", description: "", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({
+      status: 422,
+      application_id: appId,
+      outcome: "rejected",
+    });
+    await api.request("/apps", {
+      retry_application_id: appId,
+      retry_mode: "save",
+      name: "Shop",
+      description: "",
+      template: 0,
+    });
+    expect(calls.filter((call) => call === "POST /studio/apps")).toHaveLength(
+      1,
+    );
+    expect(drafts(calls)).toBe(2);
+    // Every first-draft insert carries the server-enforced guard.
+    expect(sent).toHaveLength(2);
+    expect(
+      sent.every(
+        (body) => (body as { first_draft?: boolean }).first_draft === true,
+      ),
+    ).toBe(true);
+  });
+  it("refuses to report another draft as this form's corrected draft", async () => {
+    const calls = fixture([], { drafts: 1 });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "save",
+        name: "Shop",
+        template: 0,
+      }),
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
+    expect(drafts(calls)).toBe(0);
+  });
+  it("ends recovery when a concurrent first draft wins the server guard", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
+        if (key === `POST /studio/apps/${appId}/drafts`)
+          return new Response(
+            JSON.stringify({ error: "FIRST_DRAFT_CONFLICT" }),
+            { status: 409 },
+          );
+        if (key === "GET /studio/templates")
+          return new Response(JSON.stringify({ items: [template] }));
+        if (key === "POST /studio/apps")
+          return new Response(JSON.stringify(created), { status: 201 });
+        throw new Error("Unexpected canonical request: " + key);
+      }),
+    );
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RecoveryEndedError);
+    expect(failure).toMatchObject({ status: 409, application_id: appId });
+  });
+  it("keeps the created app ID for an unconfirmed save of a document near the size limit", async () => {
+    const large = {
+      ...template,
+      canvas: {
+        ...(template as { canvas: object }).canvas,
+        notes: Array.from({ length: 1200 }, () => '"'.repeat(200)),
+      },
+    };
+    fixture(["network"]);
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) =>
+        url.endsWith("/studio/templates")
+          ? new Response(JSON.stringify({ items: [large] }))
+          : base(url, init),
+      ),
+    );
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({
+      application_id: appId,
+      outcome: "unconfirmed",
+    });
+    expect((failure as DraftNotSavedError).attempt!.length).toBeGreaterThan(
+      262144,
+    );
+  });
+  it("ends recovery only for the pending app's own 404", async () => {
+    fixture([], { gone: true });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "save",
+        name: "Shop",
+        template: 0,
+      }),
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
+    // A missing clone source is an ordinary error that keeps recovery.
+    fixture([]);
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "save",
+        name: "Shop",
+        template_application_id: "b".repeat(32),
+      })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(RecoveryEndedError);
+  });
+  it("never resends an unconfirmed draft and only reconciles what the server holds", async () => {
+    let calls = fixture(["network"]);
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({
+      status: 503,
+      application_id: appId,
+      outcome: "unconfirmed",
+    });
+    calls = fixture([]);
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+      }),
+    ).rejects.toMatchObject({ status: 503, outcome: "unconfirmed" });
+    expect(drafts(calls)).toBe(0);
+    const attempt = (failure as DraftNotSavedError).attempt!;
+    expect(attempt).toEqual(expect.any(String));
+    // A draft from another tab is not attributed to this attempt.
+    calls = fixture([], { drafts: 1 });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+        retry_attempt: attempt,
+      }),
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
+    expect(drafts(calls)).toBe(0);
+    // The attempt's own committed draft resolves recovery without a resend.
+    calls = fixture([], {
+      items: [{ ...draft, ...JSON.parse(attempt), id: "c".repeat(32) }],
+    });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+        retry_attempt: attempt,
+      }),
+    ).resolves.toMatchObject({ id: appId });
+    expect(drafts(calls)).toBe(0);
+    expect(calls).not.toContain("POST /studio/apps");
+    expect(calls).not.toContain("GET /studio/templates");
+  });
+  it.each(["save", "reconcile"])(
+    "refuses to reuse an app that already has a published version (%s)",
+    async (mode) => {
+      const calls = fixture([], { versions: 1 });
+      await expect(
+        new ControlWorkspace("fixture-ui-token").request("/apps", {
+          retry_application_id: appId,
+          retry_mode: mode,
+          name: "Shop",
+          template: 0,
+        }),
+      ).rejects.toBeInstanceOf(RecoveryEndedError);
+      expect(drafts(calls)).toBe(0);
+      expect(calls).not.toContain("POST /studio/apps");
+    },
+  );
 });

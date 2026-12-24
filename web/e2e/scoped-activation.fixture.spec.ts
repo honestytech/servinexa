@@ -1040,6 +1040,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
     has_active_binding: true,
   };
   let saves = 0;
+  let discoveries = 0;
   const unexpected: string[] = [];
   await page.route("https://**", (route) => route.abort());
   await page.route("**/backend/admin/api/auth/config", (route) =>
@@ -1155,7 +1156,18 @@ test("managed Meta commerce setup saves locally without activation and preserves
         items: view.proposal ? [view.proposal] : [],
         total: view.proposal ? 1 : 0,
       };
-    else if (path.endsWith("/commerce/binding")) {
+    else if (path.endsWith("/commerce/binding/catalog/discover")) {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({
+        confirmProviderCalls: true,
+      });
+      discoveries++;
+      response = {
+        context,
+        catalog: { id: "123456789", name: "Synthetic owned catalog" },
+        observed_at: 1700000000,
+      };
+    } else if (path.endsWith("/commerce/binding")) {
       if (route.request().method() === "PUT") {
         const input = route
           .request()
@@ -1221,9 +1233,29 @@ test("managed Meta commerce setup saves locally without activation and preserves
   await expect(
     page.getByText("Scoped grant eligible", { exact: true }),
   ).toBeVisible();
+  await expect(
+    setup.getByRole("region", {
+      name: "WhatsApp shop setup steps",
+      exact: true,
+    }),
+  ).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
   await setup
-    .getByLabel("Existing Meta catalog ID", { exact: true })
-    .fill("123456789");
+    .getByRole("button", { name: "Find my connected catalog", exact: true })
+    .click();
+  expect(discoveries).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await setup
+    .getByRole("button", { name: "Find my connected catalog", exact: true })
+    .click();
+  await expect(
+    setup.getByText("Synthetic owned catalog", { exact: true }),
+  ).toBeVisible();
+  expect(discoveries).toBe(1);
+  expect(saves).toBe(0);
+  await expect(
+    setup.getByLabel("Existing Meta catalog ID", { exact: true }),
+  ).toBeHidden();
   await setup
     .getByRole("combobox", {
       name: "Collect submitted-cart requests",
@@ -1318,6 +1350,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
     setup.getByRole("table", { name: "Commerce setup history", exact: true }),
   ).toBeVisible();
   expect(saves).toBe(1);
+  expect(discoveries).toBe(1);
   expect(
     unexpected.filter((path) =>
       /activate|approve|subscribe|catalog|settings|checkout|availability/.test(

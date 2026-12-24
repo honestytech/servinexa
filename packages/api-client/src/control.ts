@@ -54,6 +54,20 @@ export function controlMessage(code: string): string {
       "This commerce setup is read-only. Only the workspace Developer can edit an eligible managed connection.",
     MANAGED_META_COMMERCE_CONTEXT_CHANGED:
       "The connection or published workflow changed. Reload the saved commerce setup before another change.",
+    MANAGED_META_COMMERCE_NOT_READY:
+      "This connection is not ready for commerce setup. Check its current provider and route approval.",
+    META_COMMERCE_CONFIRMATION_REQUIRED:
+      "Confirm the Meta request before Servinexa contacts Meta.",
+    FIRST_DRAFT_CONFLICT:
+      "This app already has a saved draft. Open the app to review it.",
+    META_CATALOG_NOT_LINKED:
+      "Meta reports no catalog connected to this WhatsApp account. Connect your existing catalog to this account in Meta Commerce Manager, then find it again.",
+    META_CATALOG_MULTIPLE_LINKED:
+      "Meta reports more than one catalog for this WhatsApp account. Keep only the catalog you want to sell from connected in Meta Commerce Manager, then find it again.",
+    META_CATALOG_PERMISSION_DENIED:
+      "Meta denied catalog access for this connection. Its authorization may have expired or been revoked, or it may lack catalog access: reconnect with Meta, or grant catalog access to the Servinexa app in Meta Business settings, then find it again.",
+    META_CATALOG_PROVIDER_REJECTED:
+      "Meta did not return a usable catalog answer. Nothing was saved; try again later.",
     MANAGED_META_COMMERCE_REVISION_CONFLICT:
       "Another commerce setup was saved. Reload the current setup before making another change.",
     PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED:
@@ -514,6 +528,7 @@ export class ControlClient {
     title: string,
     base_version: number,
     draft?: StudioDraft,
+    options: { firstDraft?: boolean } = {},
   ) {
     return draft?.status === "draft"
       ? this.request<StudioDraft>(
@@ -530,6 +545,7 @@ export class ControlClient {
           ...this.document(document),
           title,
           base_version,
+          ...(options.firstDraft ? { first_draft: true } : {}),
         });
   }
   publish(app: string, draft: StudioDraft) {

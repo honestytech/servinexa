@@ -738,6 +738,79 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       await secondPool.end();
     }
   });
+  it("admits exactly one first draft across independent connections", async () => {
+    const id = await application(),
+      secondPool = poolFor(s.schema);
+    const secondRepository = new PostgresControlRepository(secondPool);
+    try {
+      const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+      const competing = new (
+        s.control
+          .constructor as typeof import("../../apps/api/src/application/control-plane.js").ControlPlane
+      )({ ...s.control.options, repository: secondRepository });
+      const first = { ...document(), base_version: 0, first_draft: true };
+      const results = await Promise.allSettled([
+        s.control.saveDraft(actor, id, { ...first, title: "Tab A" }),
+        competing.saveDraft(actor, id, { ...first, title: "Tab B" }),
+      ]);
+      expect(
+        results.filter((result) => result.status === "fulfilled"),
+      ).toHaveLength(1);
+      expect(
+        results.find((result) => result.status === "rejected"),
+      ).toMatchObject({ reason: { status: 409, code: "FIRST_DRAFT_CONFLICT" } });
+      expect(
+        (
+          await s.pool.query(
+            "SELECT count(*)::int AS n FROM studio_drafts WHERE application_id=$1",
+            [id],
+          )
+        ).rows,
+      ).toEqual([{ n: 1 }]);
+      // Ordinary saves keep their existing semantics; the flag is strictly boolean.
+      expect(
+        (
+          await request(`/studio/apps/${id}/drafts`, "editor", {
+            ...document(),
+            title: "Ordinary",
+            base_version: 0,
+          })
+        ).statusCode,
+      ).toBe(201);
+      expect(
+        (
+          await request(`/studio/apps/${id}/drafts`, "editor", {
+            ...document(),
+            title: "Coerced",
+            base_version: 0,
+            first_draft: "true",
+          })
+        ).statusCode,
+      ).toBe(422);
+      // Deleting every draft does not reopen the first-draft claim.
+      for (const row of (
+        await s.pool.query(
+          "SELECT id FROM studio_drafts WHERE application_id=$1",
+          [id],
+        )
+      ).rows as { id: string }[])
+        expect(
+          (
+            await request(
+              `/studio/apps/${id}/drafts/${row.id}`,
+              "editor",
+              undefined,
+              "DELETE",
+            )
+          ).statusCode,
+        ).toBe(200);
+      await expect(
+        s.control.saveDraft(actor, id, { ...first, title: "Delayed" }),
+      ).rejects.toMatchObject({ status: 409, code: "FIRST_DRAFT_CONFLICT" });
+    } finally {
+      await secondPool.end();
+    }
+  });
   it("rolls back state and audit together on transaction failure", async () => {
     const id = await application();
     await expect(
