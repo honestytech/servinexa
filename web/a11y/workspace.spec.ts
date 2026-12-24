@@ -1676,3 +1676,23 @@ test("simulator unsupported and ended states remain accessible", async ({ page }
   await expect(input).toBeDisabled();
   await audit(page, "ended-simulator");
 });
+
+test("jump palette opens from the top bar and Ctrl+K, filters by keyboard and returns focus", async ({ page }) => {
+  await login(page);
+  await openApp(page);
+  const trigger = page.getByRole("banner").getByRole("button", { name: /^Search/ });
+  await trigger.click();
+  const palette = page.getByRole("dialog", { name: "Jump to" });
+  const search = palette.getByRole("combobox", { name: "Jump to an app, page or menu step" });
+  await expect(search).toBeFocused();
+  await audit(page, "jump-palette");
+  await page.keyboard.type("deliv");
+  await expect(palette.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Delivery / Outbox", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+K");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+});

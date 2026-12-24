@@ -2190,4 +2190,17 @@ export const frenchMessages: Record<string, string> = {
   Account: "Compte",
   "Account: workspace, language, sign out":
     "Compte : espace de travail, langue, déconnexion",
+  "Jump to": "Aller à",
+  "Jump to an app, page or menu step":
+    "Aller à une application, une page ou une étape du menu",
+  "Search apps, pages and menu steps…":
+    "Rechercher des applications, pages et étapes…",
+  Results: "Résultats",
+  "No app, page or menu step matches “{0}”.":
+    "Aucune application, page ou étape ne correspond à « {0} ».",
+  "to move": "pour naviguer",
+  "to open": "pour ouvrir",
+  Pages: "Pages",
+  Apps: "Applications",
+  "Search…": "Rechercher…",
 };

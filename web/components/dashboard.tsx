@@ -26,7 +26,9 @@ import {
   LoaderCircle,
   Pause,
   Menu as MenuIcon,
+  Layers,
   Network,
+  Search,
   RefreshCw,
   Rocket,
   Save,
@@ -132,9 +134,15 @@ import {
 } from "./draft-lifecycle-dialogs";
 import { StudioDrafts, StudioInspector } from "./studio-panels";
 import WorkspaceSidebar, {
+  workspaceNavigation,
   workspacePageLabels,
   type WorkspacePage,
 } from "./workspace-sidebar";
+import {
+  JumpPalette,
+  useJumpShortcutLabel,
+  type JumpItem,
+} from "./jump-palette";
 import { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
 import DeliveryOutbox from "./delivery-outbox";
 import HistoryCell from "./history-cell";
@@ -254,6 +262,26 @@ export default function Dashboard({
   const [dirty, setDirty] = useState(false);
   const [recoveryUnavailable, setRecoveryUnavailable] = useState(false);
   const navigation = useWorkspaceNavigation();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const jumpShortcut = useJumpShortcutLabel();
+  const paletteAvailable = !!identity && !!application;
+  useEffect(() => {
+    if (!paletteAvailable) return;
+    const open = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== "k" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      )
+        return;
+      event.preventDefault();
+      setPaletteOpen(true);
+    };
+    document.addEventListener("keydown", open);
+    return () => document.removeEventListener("keydown", open);
+  }, [paletteAvailable]);
   const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile } = navigation;
   const studio = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -1562,6 +1590,46 @@ export default function Dashboard({
       />
     ) : null;
 
+  const jumpItems: JumpItem[] = [
+    ...workspaceNavigation
+      .filter((item) => canonical || item.id !== "billing")
+      .map((item) => ({
+        id: `page:${item.id}`,
+        group: ui("Pages"),
+        label: ui(workspacePageLabels[item.id]),
+        icon: <item.icon size={16} />,
+        run: () => goPage(item.id),
+      })),
+    ...(application
+      ? (apps ?? [])
+          .filter(
+            (item) =>
+              item.id !== application.id &&
+              item.customer_id === identity.customer.id &&
+              (!canonical || appEnvironment(item) === environment),
+          )
+          .map((item) => ({
+            id: `app:${item.id}`,
+            group: ui("Apps"),
+            label: item.name,
+            hint: item.short_code || undefined,
+            icon: <Layers size={16} />,
+            run: () => void selectApplication(item),
+          }))
+      : []),
+    ...Object.entries(menu?.nodes ?? {}).map(([id, node]) => ({
+      id: `step:${id}`,
+      group: ui("Menu steps"),
+      label: node.name || id,
+      hint: node.title,
+      icon: <Network size={16} />,
+      run: () => {
+        goPage("studio");
+        setSelected(id);
+      },
+    })),
+  ];
+
   const dataState = (key: string, empty: boolean) =>
     dataErrors[key] ? (
       <div className="inline-error" role="alert">
@@ -1691,6 +1759,17 @@ export default function Dashboard({
               </div>
             </section>
             <div className="topbar-right">
+              <button
+                type="button"
+                className="jump-palette-trigger"
+                aria-keyshortcuts="Meta+K Control+K"
+                aria-haspopup="dialog"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Search size={14} aria-hidden="true" />
+                <span>{ui("Search…")}</span>
+                <kbd aria-hidden="true">{jumpShortcut}</kbd>
+              </button>
               <AccountMenu
                 workspace={identity.customer.name}
                 role={ui(
@@ -1704,6 +1783,12 @@ export default function Dashboard({
             </div>
           </div>
         </header>
+        {paletteOpen && (
+          <JumpPalette
+            items={jumpItems}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
         {(canonical || application.status !== "active") && (
           <section
             className="app-availability-notice"
