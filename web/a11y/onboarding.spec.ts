@@ -121,7 +121,7 @@ test("separate portals onboard, review and meter an individual user's AI usage",
   await customer.goto("/login");
   await customer.getByLabel("Customer-service bearer token").fill(credential);
   await customer.getByRole("button", { name: "Connect workspace" }).click();
-  await expect(customer.getByRole("heading", { name: "My apps." })).toBeVisible();
+  await expect(customer.getByRole("heading", { name: "My apps", exact: true })).toBeVisible();
   await customer.getByRole("button", { name: "Business verification", exact: true }).click();
   await expect(customer.getByLabel("Business name")).toHaveValue(name);
   await accessible(customer);

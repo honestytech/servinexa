@@ -62,7 +62,7 @@ async function login(page: Page, role = "admin") {
   await page.goto("/login");
   await page.getByLabel("Customer-service bearer token").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
-  await expect(page.getByRole("heading", { name: "My apps." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My apps", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open workspace for Accessibility test app" })).toBeEnabled();
 }
 
@@ -241,7 +241,7 @@ test("all workspace screens pass automated accessibility checks", async ({ page 
   await audit(page, "login");
   await page.getByLabel("Customer-service bearer token").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
-  await expect(page.getByRole("heading", { name: "My apps." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My apps", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open workspace for Accessibility test app" })).toBeEnabled();
   await audit(page, "catalogue");
   await openApp(page);
@@ -262,7 +262,7 @@ test("all customer screens localize in French and preserve menu edits and prefer
   await audit(page, "french-login");
   await page.getByLabel("Jeton bearer du service client").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connecter l’espace" }).click();
-  await expect(page.getByRole("heading", { name: "Mes applications." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mes applications", exact: true })).toBeVisible();
   await audit(page, "french-catalogue");
   await page.getByRole("button", { name: "Ouvrir l’espace de travail de Accessibility test app" }).click();
   await expect(page.getByRole("heading", { name: "Vue d’ensemble", exact: true })).toBeVisible();
@@ -1473,7 +1473,7 @@ test("keyboard skip link, dialog return focus and inspector tabs work", async ({
   await expect(token).toBeFocused();
   await token.fill("a11y-test-token");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "My apps." })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "My apps", exact: true })).toBeFocused();
   const create = page.getByRole("button", { name: "Create app", exact: true });
   await expect(create).toBeEnabled();
   await create.click();
@@ -1607,7 +1607,7 @@ test("readable text scales to 200% without clipping controls or overflowing page
   await verifyLayout("login");
   await token.fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
-  await expect(page.getByRole("heading", { name: "My apps." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My apps", exact: true })).toBeVisible();
   await verifyLayout("catalogue");
   await page.getByRole("button", { name: "Create app", exact: true }).click();
   await verifyLayout("create-dialog");
