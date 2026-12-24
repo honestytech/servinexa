@@ -639,7 +639,7 @@ describe("guided starter draft recovery", () => {
       },
     };
     fixture(["network"]);
-    const base = globalThis.fetch as ReturnType<typeof vi.fn>;
+    const base = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init: RequestInit) =>
