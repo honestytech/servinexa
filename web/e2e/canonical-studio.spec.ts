@@ -4582,7 +4582,7 @@ test("confirmation, French UI and separate operator authorization", async ({
     page.getByLabel("Execution result", { exact: true }),
   ).toContainText("mock-reference-001");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Français/ }).click();
+  await chooseLanguage(page, "fr");
   await page
     .getByRole("button", { name: "Paramètres du parcours", exact: true })
     .click();

@@ -1084,3 +1084,17 @@
 .app-shell .account-menu-row .language-switcher {
   margin-left: auto;
 }
+/* Narrow layouts hide the header connection badge; the menu has room. */
+.app-shell .workspace-header .account-menu-panel .api-badge {
+  display: inline-flex;
+}
+/* The header is a container (its own stacking context): lift it above the
+   page, and keep page layers (draft menu, canvas tools) inside main, so the
+   open account menu is never covered. The mobile drawer still sits on top. */
+.app-shell .workspace-header {
+  position: relative;
+  z-index: 1;
+}
+.app-shell .main-area > main {
+  isolation: isolate;
+}
