@@ -29,7 +29,8 @@
 .app-shell:not(.sidebar-collapsed) {
   --sidebar-width: 13.5rem;
 }
-@media (pointer: coarse) {
+/* Touch screens and phone-width layouts keep 44px targets. */
+@media (pointer: coarse), (max-width: 600px) {
   .app-shell {
     --cx-control: 44px;
   }
@@ -389,6 +390,10 @@
   min-height: var(--cx-control);
   /* Whole-pixel line box keeps stacked layouts on integer offsets. */
   line-height: 1.25rem;
+}
+/* Buttons beside a 44px text field match its height so the row stays aligned. */
+.fui-FluentProvider .app-shell main .api-request-address .fui-Button {
+  min-height: 2.75rem;
 }
 
 /* ---------- Overview ---------- */

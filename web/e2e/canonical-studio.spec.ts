@@ -1366,12 +1366,17 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
           const issues = [];
           if (!name) issues.push("missing accessible name");
           // Compact property panels use 28px desktop controls, retaining 44px on mobile.
+          // The dense console shell uses 32px controls for a fine pointer on wide screens.
+          const desktopPointer =
+            innerWidth > 600 && !matchMedia("(pointer: coarse)").matches;
           const minimum =
             innerWidth > 600 && button.closest(".studio-properties")
               ? 28
               : button.closest(".modern-studio .graph-panel")
                 ? 36
-                : 44;
+                : desktopPointer
+                  ? 32
+                  : 44;
           if (bounds.width < minimum || bounds.height < minimum)
             issues.push(`touch target smaller than ${minimum}px`);
           if (
