@@ -23,6 +23,7 @@ import {
 } from "./local-admission.js";
 import { createLegacyRentTenantOperationRuns } from "./legacy.js";
 import { createRentTenantOperationRuns } from "./bootstrap.js";
+import { rentTenantCapabilities } from "./contracts.js";
 import type { HttpIntegration } from "../../infrastructure/http-capabilities.js";
 import type { ManagedConnectionRegistration } from "../../application/managed-connections.js";
 
@@ -138,11 +139,6 @@ export class LocalRentTenantIntegration {
               join(dirname(this.options.configurationFile), "operations.json"),
             );
       if (
-        bindings !== undefined &&
-        (!Array.isArray(bindings) || bindings.length !== 7)
-      )
-        return fail();
-      if (
         !approval ||
         typeof approval !== "object" ||
         !Object.hasOwn(approval, "enrollment")
@@ -163,6 +159,20 @@ export class LocalRentTenantIntegration {
         this.options.clock(),
       );
       const connection = configuration.connections[0];
+      if (bindings !== undefined) {
+        const expected = rentTenantCapabilities(connection);
+        if (
+          !Array.isArray(bindings) ||
+          bindings.length !== expected.length ||
+          expected.some(
+            (capability) =>
+              bindings.filter(
+                (binding) => binding?.capability_id === capability.id,
+              ).length !== 1,
+          )
+        )
+          return fail();
+      }
       if (
         configuration.connections.length !== 1 ||
         !connection ||

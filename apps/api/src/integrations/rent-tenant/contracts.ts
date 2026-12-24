@@ -20,7 +20,9 @@ const object = (
 });
 
 /** Credential-free contracts matching the authored rent-service Studio bundle. */
-export function rentTenantCapabilities(): CapabilityVersion[] {
+export function rentTenantCapabilities(
+  options: { support_enabled?: boolean } = {},
+): CapabilityVersion[] {
   const page = {
     cursor: text(36),
     page_size: { ...text(1), enum: ["1", "2", "3"] },
@@ -104,5 +106,15 @@ export function rentTenantCapabilities(): CapabilityVersion[] {
     }),
     capability("payments", { ...charge, ...page }, history),
     capability("receipts", { ...lease, ...page }, history),
+    ...(options.support_enabled === true
+      ? [
+          capability("support", lease, {
+            contact_available: { type: "boolean" },
+            phone: text(16),
+            email: text(254),
+            whatsapp_url: text(64),
+          }),
+        ]
+      : []),
   ];
 }

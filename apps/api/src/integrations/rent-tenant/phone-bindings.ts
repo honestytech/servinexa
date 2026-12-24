@@ -23,6 +23,7 @@ export interface RentTenantPhoneBindingConfiguration {
   expires_at: number;
   egress: EgressConfiguration;
   timeout_ms?: number;
+  support_enabled?: boolean;
 }
 
 const invalid = (): never => {
@@ -63,7 +64,9 @@ export function rentTenantPhoneBindings(
   if (
     required.some((key) => !Object.hasOwn(configuration, key)) ||
     Object.keys(configuration).some(
-      (key) => !required.includes(key) && key !== "timeout_ms",
+      (key) =>
+        !required.includes(key) &&
+        !["timeout_ms", "support_enabled"].includes(key),
     ) ||
     configuration.schema_version !== 1 ||
     configuration.profile !== "verified_phone" ||
@@ -91,6 +94,8 @@ export function rentTenantPhoneBindings(
     configuration.expires_at <= now ||
     configuration.expires_at <= configuration.approved_at ||
     configuration.expires_at - configuration.approved_at > 30 * 86400 ||
+    (configuration.support_enabled !== undefined &&
+      typeof configuration.support_enabled !== "boolean") ||
     (configuration.timeout_ms !== undefined &&
       (!Number.isSafeInteger(configuration.timeout_ms) ||
         configuration.timeout_ms < 100 ||
@@ -113,7 +118,7 @@ export function rentTenantPhoneBindings(
     return invalid();
   const policy = new EgressPolicy(egress);
   if (new URL(policy.origin).origin !== policy.origin) return invalid();
-  return rentTenantCapabilities().map((capability) => {
+  return rentTenantCapabilities(configuration).map((capability) => {
     const enrollment = capability.id === "rent.tenant.enroll";
     const errors: Record<string, string[]> = {
       "400": ["INVALID_REQUEST", "INVALID_CURSOR"],
@@ -173,6 +178,15 @@ export function rentTenantPhoneBindings(
       success_contract:
         "Rent manifest 1.1: HTTP 200 JSON root is the exact capability output.",
       definitive_failure_statuses: Object.keys(errors).map(Number),
+      ...(capability.id === "rent.tenant.support"
+        ? {
+            failure_codes: {
+              "401": "FORBIDDEN",
+              "403": "FORBIDDEN",
+              "404": "FORBIDDEN",
+            },
+          }
+        : {}),
       failure_response: Object.fromEntries(
         Object.entries(errors).map(([status, codes]) => [
           status,

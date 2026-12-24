@@ -2,9 +2,10 @@
 
 ## Current verified-phone contract
 
-The current provider contract is
+The seven-operation baseline provider contract is
 [`bc35fb3b7cb3ea4d37441f1da8a70c87ff6315d7`](https://github.com/honestytech/rent-service/tree/bc35fb3b7cb3ea4d37441f1da8a70c87ff6315d7).
-`demos/rent-service.tenant-http.json` is its exact manifest. Its embedded
+`demos/rent-service.tenant-http.json` also carries the optional support contract.
+Its embedded
 generation-time deployment label is historical; an independently approved
 operator handoff records provider deployment/enabled state. Neither establishes
 Servinexa publication, channel activation or live acceptance.
@@ -14,8 +15,55 @@ the seven normalized, service-owned POST bindings from explicitly approved
 tenant/application, client, landlord, issuer, origin/IP, credential-reference and
 approval pins. Its explicit `verified_phone` profile rejects old signing fields.
 There is **no outgoing Ed25519 proof, JWT or new signing key** in this profile.
-Only the referenced existing tenant-only `tenants:access` bearer is used over
-the approved pinned HTTPS origin. Never substitute an aggregate/payment token.
+Only the referenced existing dedicated landlord-scoped `tenants:access` bearer
+is used over the approved pinned HTTPS origin. Its landlord and `tenant_issuer`
+must match the exact protected connection approval. An all-landlord bearer is
+not approved for these Servinexa profiles, even if a provider supports that mode.
+Never substitute an aggregate/payment token.
+
+### Optional landlord support
+
+Landlord contact is an optional provider capability, not a Runtime dependency.
+`rentTenantCapabilities()` and `rentTenantPhoneBindings` retain the original
+seven-operation set by default. An independently approved phone profile must
+explicitly set `support_enabled: true` to add `rent.tenant.support`; `false` or
+omission does not expand existing bindings. The earlier normalized signed-profile
+host likewise requires that flag on its exact protected connection, plus an
+explicit support binding. Raw-API compatibility does not support this operation.
+Installing a new demo or capability catalog does not amend an existing approval,
+publication or channel configuration. Obtain a new approved binding revision
+before enabling the support-bearing workflow.
+
+The original bundle is retained as `demos/rent-service.baseline.studio.json`.
+Private local seeding and acceptance select it for omitted/false support
+approval and raw-API compatibility; only explicitly opted-in normalized handoffs
+load the support-bearing bundle. Saved drafts are not silently upgraded.
+Contact presentation handles all seven nonempty phone/email/WhatsApp
+combinations independently and omits labels for unpublished channels.
+
+Support is `POST /api/v1/tenant/operations/support`, operation version `1.0`,
+contract version `1.1`, semantic read/R0 without confirmation. Its only input is
+`lease_id` (string, maximum 64 characters). The exact output is
+`contact_available` (boolean), `phone` (string, maximum 16), `email` (string,
+maximum 254), and `whatsapp_url` (string, maximum 64). All fields are required;
+additional fields are rejected. Only the provider decides which landlord-published
+contacts may be disclosed to a verified, enrolled tenant. Activation-blocked
+tenants may request support; that does not unlock balance/payment operations.
+An unlinked or foreign-lease request is denied, never translated into an empty
+successful contact.
+
+The authored rental and activation-blocked menus offer **Contact my landlord**.
+No published contact gets a clear missing-contact message; denial/unavailability
+gets a separate safe message without revealing whether a foreign rental exists.
+Contact screens retain the provider-authored **Back to rental** navigation,
+which clears the contact fields and rechecks authoritative activation before
+showing the rental menu; **My rentals** also clears them. There is no fabricated
+Studio parent arrow or rent-specific Runtime navigation. The supplied provider
+workflow follows its existing English-only authored-text pattern; source-owned
+Studio/operator UI remains English/French. Additional channel translations need
+explicit authored messages and choices, not automatic translation of phone
+numbers, addresses or URLs. Contact lookup neither enrolls a tenant nor changes
+activation, initiates payment, sends a message or opens a separate customer CRM.
 
 Use these bindings with the protected native-channel configuration. The shared
 HTTP executor sets `X-Rent-Tenant-Subject` from `verified_phone` context, not
@@ -32,7 +80,7 @@ without a verified phone cannot use this profile. Native SMS is not implemented
 by this change.
 
 Every request sends `X-Rent-Operation-Version: 1.0`; contract version is `1.0`
-for enrollment and `1.1` for the six reads. Only enrollment binds
+for enrollment and `1.1` for the six baseline reads and optional support read. Only enrollment binds
 `X-Rent-Tenant-Confirmation` to `confirmation`: the executor emits `confirmed`
 only behind the existing durable, exact-invocation confirmation/claim boundary.
 Caller headers and workflow booleans cannot supply this authority. Contact-phone
@@ -91,10 +139,13 @@ activation gating. The normalized, service-owned contract endpoints are:
 | `rent.tenant.charge`   | `POST /operations/charge`              | 1.1      |
 | `rent.tenant.payments` | `POST /operations/payments`            | 1.1      |
 | `rent.tenant.receipts` | `POST /operations/receipts`            | 1.1      |
+| `rent.tenant.support` (opt-in) | `POST /operations/support`     | 1.1      |
 
 Every execution `operation_version` is **1.0**, including the 1.1 read contracts.
-The shared executor supports all seven contracts, including enrollment. There
-is no runtime import from a rent-service checkout and no new rental engine.
+The shared executor supports the seven baseline contracts, including enrollment,
+plus the optional support contract only when explicitly approved and enabled
+(eight contracts in that profile). There is no runtime import from a rent-service
+checkout and no new rental engine.
 The raw DTOs do not satisfy every Studio output: navigation labels, exact money
 display, invalid-invitation results and receipt descriptions need provider-owned
 normalization. Do not claim that generic field mapping implements those rules.

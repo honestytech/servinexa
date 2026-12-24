@@ -40,6 +40,7 @@ const expectedInputs: Record<string, JsonObject> = {
   charge: chargeInputs,
   payments: { ...chargeInputs, cursor: "", page_size: "1" },
   receipts: { ...leaseInputs, cursor: "", page_size: "1" },
+  support: leaseInputs,
 };
 const capabilities = rentTenantCapabilities();
 const enrollment = capabilities.find(
@@ -100,6 +101,12 @@ const outputs: Record<string, JsonObject> = {
     next_cursor: "",
     has_more: false,
   },
+  support: {
+    contact_available: true,
+    phone: "+12025550125",
+    email: "landlord@example.invalid",
+    whatsapp_url: "https://wa.me/12025550125",
+  },
 };
 
 async function serverFixture() {
@@ -109,7 +116,13 @@ async function serverFixture() {
     headers: http.IncomingHttpHeaders;
     body: unknown;
   }[] = [];
-  const state = { disconnectEnrollment: false };
+  const state = {
+    disconnectEnrollment: false,
+    supportStatus: 200,
+    contactAvailable: true,
+    activationStatus: "active",
+    supportResponse: structuredClone(outputs.support!),
+  };
   const server = http.createServer((request, response) => {
     const body: Buffer[] = [];
     request.on("data", (chunk: Buffer) => body.push(chunk));
@@ -125,8 +138,27 @@ async function serverFixture() {
         request.socket.destroy();
         return;
       }
+      if (operation === "support" && state.supportStatus !== 200) {
+        response.writeHead(state.supportStatus, {
+          "content-type": "application/json",
+        });
+        response.end(JSON.stringify({
+          error: {
+            code: state.supportStatus === 404 ? "NOT_FOUND" : "FORBIDDEN",
+          },
+        }));
+        return;
+      }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify(outputs[operation]));
+      response.end(JSON.stringify(
+        operation === "support" && !state.contactAvailable
+          ? { contact_available: false, phone: "", email: "", whatsapp_url: "" }
+          : operation === "support"
+            ? state.supportResponse
+          : operation === "lease"
+            ? { ...outputs.lease, activation_status: state.activationStatus }
+            : outputs[operation],
+      ));
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -238,6 +270,7 @@ function harness(
   spoof = false,
   phoneHeaders = true,
   channel: "ussd" | "whatsapp" = "ussd",
+  options: { fullFlow?: boolean; support_enabled?: boolean; locale?: string } = {},
 ) {
   vi.stubEnv("NODE_ENV", "test");
   let durable = emptyLocalJournal();
@@ -247,7 +280,14 @@ function harness(
       durable = next;
     },
   );
-  const definition = workflow(name, spoof);
+  const definition = options.fullFlow
+    ? parseExperience(parseJson(JSON.parse(
+        readFileSync(new URL("../../demos/rent-service.studio.json", import.meta.url), "utf8"),
+      ).definition))
+    : workflow(name, spoof);
+  const support_enabled = options.support_enabled ?? name === "support";
+  const capabilities = rentTenantCapabilities({ support_enabled });
+  if (options.locale) definition.default_locale = options.locale;
   const simulation: StudioSimulation = {
     id: `synthetic-${name}`,
     actor_id: actor.actor_id,
@@ -280,6 +320,7 @@ function harness(
       approval_ref: "synthetic-phone-approval",
       approved_at: 90,
       expires_at: 600,
+      support_enabled,
       egress: {
         origin: server.origin,
         addresses: ["127.0.0.1"],
@@ -387,6 +428,29 @@ function harness(
   };
 }
 
+function choose(
+  f: ReturnType<typeof harness>,
+  view: ConversationView,
+  label: string,
+) {
+  const interaction = view.outcome.interaction;
+  if (interaction.type !== "menu") throw new Error("Expected menu");
+  const choice = interaction.choices.find((item) => item.label === label);
+  if (!choice) throw new Error(`Missing choice: ${label}`);
+  return f.input(view, { type: "selection", choice_id: choice.id });
+}
+
+async function openLandlordSupport(f: ReturnType<typeof harness>) {
+  let view = await f.run("create");
+  await choose(f, view, "My rentals");
+  view = await f.run("execute");
+  await choose(f, view, "Synthetic rental");
+  view = await f.run("execute");
+  const origin = view.outcome.state.current_node;
+  await choose(f, view, "Contact my landlord");
+  return { view: await f.run("execute"), origin };
+}
+
 it("preserves transient collected inputs across compatible runtime renewal without recoverable durable values", async () => {
   const server = await serverFixture();
   const f = harness(server, "enroll");
@@ -475,6 +539,182 @@ it("rejects absent and noncanonical identity without resolving credentials or di
     expect(f.secrets.resolve).not.toHaveBeenCalled();
   }
   expect(server.requests).toHaveLength(0);
+});
+
+it.each(["ussd", "whatsapp"] as const)(
+  "dispatches opt-in support as a verified %s read without confirmation",
+  async (channel) => {
+    const server = await serverFixture();
+    const f = harness(server, "support", false, true, channel);
+    await expect(f.run("create", undefined, null)).rejects.toThrow(
+      "VERIFIED_CHANNEL_IDENTITY_REQUIRED",
+    );
+    expect(f.secrets.resolve).not.toHaveBeenCalled();
+    let view = await f.run("create");
+    await f.input(view, { type: "selection", choice_id: "1" });
+    view = await f.run("execute");
+    expect(view.outcome.state.current_node).toBe("done");
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]).toMatchObject({
+      method: "POST",
+      path: "/api/v1/tenant/operations/support",
+      body: leaseInputs,
+      headers: {
+        "x-rent-tenant-subject": phone,
+        "x-rent-operation-version": "1.0",
+        "x-rent-contract-version": "1.1",
+      },
+    });
+    expect(server.requests[0]!.headers["x-rent-tenant-confirmation"]).toBeUndefined();
+    expect(canonicalJson(f.snapshot())).not.toContain(phone);
+    expect(canonicalJson(f.snapshot())).not.toContain(bearer);
+  },
+);
+
+it.each([403, 404])(
+  "does not turn provider support denial (%s) into successful empty contacts",
+  async (status) => {
+    const server = await serverFixture();
+    server.state.supportStatus = status;
+    const f = harness(server, "support");
+    let view = await f.run("create");
+    await f.input(view, { type: "selection", choice_id: "1" });
+    view = await f.run("execute");
+    expect(view.outcome.state.current_node).toBe("failed");
+    expect(server.requests).toHaveLength(1);
+    expect(canonicalJson(view)).not.toContain("landlord@example.invalid");
+  },
+);
+
+it("keeps unavailable published contacts a distinct successful support result", async () => {
+  const server = await serverFixture();
+  server.state.contactAvailable = false;
+  const f = harness(server, "support");
+  let view = await f.run("create");
+  await f.input(view, { type: "selection", choice_id: "1" });
+  view = await f.run("execute");
+  expect(view.outcome.state.current_node).toBe("done");
+  const action = workflow("support").nodes.invoke!;
+  if (action.type !== "action") throw new Error("Missing support action");
+  for (const [field, variable] of Object.entries(action.outputs)) {
+    expect(view.outcome.state.values[variable]).toBe(
+      field === "contact_available" ? false : "",
+    );
+  }
+});
+
+it.each([
+  { contact_available: "true" },
+  { phone: "1".repeat(17) },
+  { email: "e".repeat(255) },
+  { whatsapp_url: "w".repeat(65) },
+])("rejects malformed or oversized provider support outputs (%j)", async (invalid) => {
+  const server = await serverFixture();
+  Object.assign(server.state.supportResponse, invalid);
+  const f = harness(server, "support");
+  let view = await f.run("create");
+  await f.input(view, { type: "selection", choice_id: "1" });
+  view = await f.run("execute");
+  expect(view.outcome.state.current_node).toBe("failed");
+  expect(server.requests).toHaveLength(1);
+});
+
+it("does not grant a support-bearing workflow an unapproved eighth operation", async () => {
+  const server = await serverFixture();
+  const f = harness(server, "support", false, true, "ussd", {
+    support_enabled: false,
+  });
+  await expect(f.run("create")).rejects.toThrow();
+  expect(f.secrets.resolve).not.toHaveBeenCalled();
+  expect(server.requests).toHaveLength(0);
+});
+
+it.each([
+  { activationStatus: "active", locale: "en" },
+  { activationStatus: "deposit_required", locale: "en" },
+  { activationStatus: "active", locale: "fr" },
+  { activationStatus: "deposit_required", locale: "fr" },
+])(
+  "offers landlord contact, preserves authored locale/data and clears contacts on return (%j)",
+  async ({ activationStatus, locale }) => {
+    const server = await serverFixture();
+    server.state.activationStatus = activationStatus;
+    const f = harness(server, "support", false, true, "ussd", { fullFlow: true, locale });
+    const opened = await openLandlordSupport(f);
+    const origin = opened.origin;
+    let view = opened.view;
+    expect(view.outcome.interaction.message).toContain("landlord@example.invalid");
+    expect(view.outcome.interaction.message).toContain("+12025550125");
+    expect(view.outcome.interaction.message).toContain("https://wa.me/12025550125");
+    expect(view.outcome.interaction.locale).toBe(locale);
+    const callCount = server.requests.length;
+    view = await choose(f, view, "Back to rental");
+    expect(view.outcome.state.values).toMatchObject({
+      support_phone: "",
+      support_email: "",
+      support_whatsapp_url: "",
+      support_available: false,
+    });
+    view = await f.run("execute");
+    expect(view.outcome.state.current_node).toBe(origin);
+    expect(server.requests).toHaveLength(callCount + 1);
+    expect(server.requests.map((request) => request.path)).toEqual([
+      "/api/v1/tenant/operations/leases",
+      "/api/v1/tenant/operations/lease",
+      "/api/v1/tenant/operations/support",
+      "/api/v1/tenant/operations/lease",
+    ]);
+  },
+);
+
+it.each([
+  { contactAvailable: false, supportStatus: 200 },
+  { contactAvailable: true, supportStatus: 403 },
+])("renders a safe contact outcome with authored return navigation (%j)", async (state) => {
+  const server = await serverFixture();
+  Object.assign(server.state, state);
+  const f = harness(server, "support", false, true, "ussd", { fullFlow: true });
+  const opened = await openLandlordSupport(f);
+  const origin = opened.origin;
+  let view = opened.view;
+  expect(view.outcome.interaction.message).not.toContain("landlord@example.invalid");
+  expect(view.outcome.interaction.message).toMatch(
+    state.supportStatus === 200 ? /not.*publish|no.*contact/i : /could not|cannot|unable|not available/i,
+  );
+  await choose(f, view, "Back to rental");
+  view = await f.run("execute");
+  expect(view.outcome.state.current_node).toBe(origin);
+});
+
+it.each([
+  [true, false, false],
+  [false, true, false],
+  [false, false, true],
+  [true, true, false],
+  [true, false, true],
+  [false, true, true],
+  [true, true, true],
+] as const)("renders independently published phone=%s email=%s WhatsApp=%s contacts", async (phone, email, whatsapp) => {
+  const server = await serverFixture();
+  const published = { phone, email, whatsapp_url: whatsapp };
+  for (const [field, available] of Object.entries(published)) {
+    if (!available) server.state.supportResponse[field] = "";
+  }
+  const f = harness(server, "support", false, true, "ussd", { fullFlow: true });
+  const { view } = await openLandlordSupport(f);
+  for (const [field, label] of [
+    ["phone", "Phone:"],
+    ["email", "Email:"],
+    ["whatsapp_url", "WhatsApp:"],
+  ]) {
+    const value = server.state.supportResponse[field!];
+    if (value) {
+      expect(view.outcome.interaction.message).toContain(value);
+      expect(view.outcome.interaction.message).toContain(label);
+    } else {
+      expect(view.outcome.interaction.message).not.toContain(label);
+    }
+  }
 });
 
 it.each(["ussd", "whatsapp"] as const)("requires verified %s identity for sensitive operations without phone headers", async channel => {

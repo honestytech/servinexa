@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { digest, type ControlIdentity } from "@servinexa/contracts";
@@ -9,6 +9,8 @@ import type { ControlPlane } from "../../apps/api/src/application/control-plane.
 import type { InvocationJournal } from "../../apps/api/src/application/journal.js";
 import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
 import { contractNativeRentBindings } from "../control/contract-native-rent-provider.js";
+import { createRentTenantOperationRuns } from "../../apps/api/src/integrations/rent-tenant/bootstrap.js";
+import { rentTenantConfiguration } from "../../apps/api/src/integrations/rent-tenant/configuration.js";
 
 const app = "a".repeat(32);
 const run = "b".repeat(32);
@@ -144,7 +146,7 @@ test("local admission rejects non-loopback listeners, remote clients, expired ev
 });
 
 describe("local protected handoff loading", () => {
-  function localLoader(mode: "native_http" | "legacy_raw_api" = "legacy_raw_api", handoff = true) {
+  function localLoader(mode: "native_http" | "legacy_raw_api" = "legacy_raw_api", handoff = true, support_enabled = false) {
     vi.stubEnv("NODE_ENV", "development");
     const directory = resolve("test-results/local-rent-loader-" + randomUUID());
     mkdirSync(directory, {recursive: true, mode: 0o700});
@@ -165,6 +167,7 @@ describe("local protected handoff loading", () => {
       credential_environment: "OWNED_RENT_PROVIDER", admission_public_key_environment: "OWNED_RENT_PUBLIC",
       subject_key_environment: "OWNED_RENT_MAPPING", admission_issuer: "https://owned-admission.invalid",
       admission_audience: "servinexa.rent.tenant", channels: ["ussd"],
+      support_enabled,
     };
     const secrets: Record<string, string> = {
       OWNED_RENT_PROVIDER: randomBytes(32).toString("base64url"),
@@ -190,7 +193,7 @@ describe("local protected handoff loading", () => {
           tenant: connection.tenant_id, revision: connection.revision, origin: connection.egress.origin,
           reference: connection.credential_reference, issuer: connection.tenant_issuer,
           clientId: "owned-client", keyId: "owned-signer", signingReference: "CONNECTOR_RENT_SIGNER",
-          capabilities: rentTenantCapabilities(),
+          capabilities: rentTenantCapabilities({ support_enabled }),
         }).map((binding) => ({...binding, egress: connection.egress})));
     }
     const integration = new LocalRentTenantIntegration({
@@ -200,6 +203,31 @@ describe("local protected handoff loading", () => {
     });
     return {integration, files, operationsFile, secrets};
   }
+
+  test("loads eight local normalized bindings only with explicit support approval", () => {
+    const enabled = localLoader("native_http", true, true);
+    expect(enabled.integration.connectionConfiguration(
+      "default", app, "rent.tenant.support", "1.1",
+    )).toBeDefined();
+    const baseline = localLoader("native_http");
+    expect(baseline.integration.connectionConfiguration(
+      "default", app, "rent.tenant.support", "1.1",
+    )).toBeUndefined();
+    const configuration = JSON.parse(readFileSync(enabled.files.configurationFile, "utf8"));
+    configuration.connections[0].support_enabled = false;
+    writeFileSync(enabled.files.configurationFile, JSON.stringify(configuration));
+    expect(() => enabled.integration.connectionConfiguration(
+      "default", app, "rent.tenant.support", "1.1",
+    )).toThrow("PRIVATE_RENT_HANDOFF_REQUIRED");
+    expect(() => createRentTenantOperationRuns({
+      control: {} as ControlPlane,
+      journal: {} as InvocationJournal,
+      key: randomBytes(32),
+      clock: () => 500,
+      configuration: rentTenantConfiguration(configuration, 500),
+      bindings: JSON.parse(readFileSync(enabled.operationsFile, "utf8")),
+    })).toThrow("OPERATION_DESTINATION_SCOPE_REQUIRED");
+  });
 
   test.each(["native_http", "legacy_raw_api"] as const)(
     "local %s handoffs screen unbound actions independently of lookup and preserve tenant/app isolation",

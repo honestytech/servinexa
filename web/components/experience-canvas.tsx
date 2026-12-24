@@ -2109,7 +2109,7 @@ function CanvasDesigner({
         zoomOnPinch
         zoomActivationKeyCode={["Meta", "Control"]}
         multiSelectionKeyCode={["Meta", "Control", "Shift"]}
-        minZoom={0.1}
+        minZoom={0.01}
         maxZoom={2}
         ariaLabelConfig={{
           "controls.ariaLabel": t("Canvas controls"),

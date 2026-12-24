@@ -30,6 +30,96 @@ const configuration = (): RentTenantPhoneBindingConfiguration => ({
 });
 afterEach(() => vi.unstubAllEnvs());
 
+it("adds support only to an explicitly approved phone profile without changing the existing contracts", () => {
+  const baseline = rentTenantCapabilities();
+  const source = { ...configuration(), support_enabled: true };
+  const capabilities = rentTenantCapabilities(source);
+  const bindings = rentTenantPhoneBindings(source, 500);
+  expect(capabilities.slice(0, 7)).toEqual(baseline);
+  expect(bindings.slice(0, 7)).toEqual(
+    rentTenantPhoneBindings(configuration(), 500),
+  );
+  expect(capabilities).toHaveLength(8);
+  const support = capabilities.at(-1)!;
+  const manifest = JSON.parse(readFileSync(
+    new URL("../../demos/rent-service.tenant-http.json", import.meta.url),
+    "utf8",
+  ));
+  expect(manifest.operations.find(
+    (operation: { operation_id: string }) =>
+      operation.operation_id === support.id,
+  )).toMatchObject({
+    operation_id: support.id,
+    operation_version: "1.0",
+    contract_version: "1.1",
+    contract_sha256: digest(support),
+    input_schema_sha256: digest(support.inputs),
+    output_schema_sha256: digest(support.outputs),
+  });
+  expect(support).toMatchObject({
+    id: "rent.tenant.support",
+    contract_version: "1.1",
+    execution: {
+      kind: "generic_operation",
+      operation_id: "rent.tenant.support",
+      operation_version: "1.0",
+    },
+    policy: { effect: "read", risk: "R0", confirmation_required: false },
+    inputs: {
+      properties: { lease_id: { type: "string", maxLength: 64 } },
+      required: ["lease_id"],
+      additionalProperties: false,
+    },
+    outputs: {
+      properties: {
+        contact_available: { type: "boolean" },
+        phone: { type: "string", maxLength: 16 },
+        email: { type: "string", maxLength: 254 },
+        whatsapp_url: { type: "string", maxLength: 64 },
+      },
+      required: ["contact_available", "phone", "email", "whatsapp_url"],
+      additionalProperties: false,
+    },
+  });
+  expect(bindings.at(-1)).toMatchObject({
+    capability_id: support.id,
+    capability_digest: digest(support),
+    version: "1.1",
+    transport: {
+      method: "POST",
+      path: "/api/v1/tenant/operations/support",
+      read_only: true,
+    },
+    context_headers: { "x-rent-tenant-subject": "verified_phone" },
+    body_parameters: { lease_id: "lease_id" },
+    output_parameters: {
+      contact_available: "/contact_available",
+      phone: "/phone",
+      email: "/email",
+      whatsapp_url: "/whatsapp_url",
+    },
+    sensitive_inputs: [],
+    failure_codes: {
+      "401": "FORBIDDEN",
+      "403": "FORBIDDEN",
+      "404": "FORBIDDEN",
+    },
+  });
+  expect(httpIntegrationFingerprint(bindings.at(-1)!, support)).toMatch(
+    /^[a-f0-9]{64}$/,
+  );
+  for (const support_enabled of [undefined, false]) {
+    expect(rentTenantPhoneBindings(
+      { ...configuration(), support_enabled }, 500,
+    )).toHaveLength(7);
+  }
+  for (const support_enabled of ["true", 1, null]) {
+    expect(() => rentTenantPhoneBindings(
+      { ...configuration(), support_enabled }, 500,
+    )).toThrow();
+  }
+});
+
 it("binds all seven unchanged capability contracts to the exact normalized phone manifest", () => {
   const manifest = JSON.parse(
     readFileSync(
@@ -51,6 +141,9 @@ it("binds all seven unchanged capability contracts to the exact normalized phone
     }[];
   };
   const source = configuration();
+  manifest.operations = manifest.operations.filter(
+    (operation) => operation.operation_id !== "rent.tenant.support",
+  );
   const original = structuredClone(source);
   const bindings = rentTenantPhoneBindings(source, 500);
   const capabilities = rentTenantCapabilities();
