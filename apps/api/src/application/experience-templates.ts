@@ -21,7 +21,7 @@ function variable(
   };
 }
 
-export function customerExperienceTemplates(): StudioTemplate[] {
+function baseExperienceTemplates(): StudioTemplate[] {
   return (["en", "fr"] as const).flatMap((locale) => {
     const text = (en: string, fr: string) => (locale === "fr" ? fr : en);
     const names: Record<string, string> = {
@@ -731,4 +731,92 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       ),
     ];
   });
+}
+
+/**
+ * Servinexa-authored, customer-editable WhatsApp shop starters. They are
+ * ordinary capability-free menus: the merchant's Meta catalogue and native cart
+ * stay in Meta, and nothing here maps catalogue presentations, accepts orders,
+ * reserves stock, takes payment or sends follow-up messages.
+ */
+export function commerceStarterTemplates(): StudioTemplate[] {
+  return (["en", "fr"] as const).map((locale) => {
+    const text = (en: string, fr: string) => (locale === "fr" ? fr : en);
+    const name = text("WhatsApp shop", "Boutique WhatsApp") + (locale === "fr" ? " (FR)" : " (EN)");
+    const back = { id: "9", label: text("Exit", "Quitter"), target: "goodbye" };
+    const menu = (message: string, choices: MenuNode["choices"]): MenuNode => ({
+      type: "menu",
+      message,
+      choices: [...choices, back],
+    });
+    const definition: ExperienceDefinition = parseExperience({
+      schema_version: "1.2",
+      id: `starter-whatsapp-shop-${locale}`,
+      name,
+      default_locale: locale,
+      entry: "start",
+      navigation: { history_return: true, main_menu_return: true },
+      messages: {
+        start: text(
+          "Welcome to {business_name}. What would you like to do?",
+          "Bienvenue chez {business_name}. Que souhaitez-vous faire ?",
+        ),
+        browse: text(
+          "Open our catalogue from the shop button in this chat, add products to your cart and send the cart to us.",
+          "Ouvrez notre catalogue avec le bouton boutique de cette discussion, ajoutez des produits au panier et envoyez-nous le panier.",
+        ),
+        ordering: text(
+          "Sending a cart is a purchase request to {business_name}. It does not confirm the order, reserve stock or take payment.",
+          "L'envoi d'un panier est une demande d'achat à {business_name}. Il ne confirme pas la commande, ne réserve pas de stock et n'effectue aucun paiement.",
+        ),
+        contact: text("{contact_details}", "{contact_details}"),
+        goodbye: text("Thank you. Goodbye.", "Merci et à bientôt."),
+      },
+      variables: {
+        business_name: variable(text("Your business", "Votre entreprise")),
+        contact_details: variable(
+          text(
+            "Add your phone number, email or opening hours here.",
+            "Ajoutez ici votre téléphone, e-mail ou horaires d'ouverture.",
+          ),
+        ),
+      },
+      capability_refs: {},
+      nodes: {
+        start: menu("start", [
+          { id: "1", label: text("Browse products", "Voir les produits"), target: "browse" },
+          { id: "2", label: text("How ordering works", "Comment commander"), target: "ordering" },
+          { id: "3", label: text("Contact us", "Nous contacter"), target: "contact" },
+        ]),
+        browse: menu("browse", [
+          { id: "1", label: text("How ordering works", "Comment commander"), target: "ordering" },
+        ]),
+        ordering: menu("ordering", [
+          { id: "1", label: text("Contact us", "Nous contacter"), target: "contact" },
+        ]),
+        contact: menu("contact", []),
+        goodbye: { type: "end", message: "goodbye" },
+      },
+    });
+    const names: Record<string, string> = {
+      start: text("Welcome", "Accueil"),
+      browse: text("Browse products", "Voir les produits"),
+      ordering: text("How ordering works", "Comment commander"),
+      contact: text("Contact", "Contact"),
+      goodbye: text("Goodbye", "Fin de session"),
+    };
+    return {
+      name,
+      definition: canonicalJson(definition),
+      capabilities: "[]",
+      canvas: { names, positions: {} },
+      responses: {},
+      guide: { kind: "whatsapp_commerce", choices: ["business_name", "contact_details"] },
+    };
+  });
+}
+
+/** Existing starters keep their indexes; guided starters are appended. */
+export function customerExperienceTemplates(): StudioTemplate[] {
+  return [...baseExperienceTemplates(), ...commerceStarterTemplates()];
 }

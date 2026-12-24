@@ -591,3 +591,50 @@ describe("bounded explicit direct-Meta catalog Graph reads", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("confirmed linked-catalog discovery", () => {
+  it("returns the single catalog Meta reports for the account with one bounded read", async () => {
+    const { client, request } = fixture([reply({ data: [{ id: catalogId, name: "Boutique é" }] })]);
+    expect(await client.discoverLinkedCatalog(wabaId, token)).toEqual({
+      catalogId, name: "Boutique é", graphVersion: "v27.0",
+    });
+    expect(request).toHaveBeenCalledOnce();
+    const [policy, prepared, limit] = request.mock.calls[0]!;
+    expect(policy.local_fixture).toBe(false);
+    expect(prepared.method).toBe("GET");
+    const url = new URL(prepared.url);
+    expect(url.origin).toBe("https://graph.facebook.com");
+    expect(url.pathname).toBe(`/v27.0/${wabaId}/product_catalogs`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ fields: "id,name", limit: "2" });
+    expect(prepared.headers.authorization).toBe(`Bearer ${token}`);
+    expect(limit).toBe(65536);
+  });
+  it("keeps an unnamed catalog nameless instead of inventing a label", async () => {
+    const { client } = fixture([reply({ data: [{ id: catalogId }] })]);
+    expect((await client.discoverLinkedCatalog(wabaId, token)).name).toBeNull();
+  });
+  it.each([
+    [{ data: [] }, "META_CATALOG_NOT_LINKED"],
+    [{ data: [{ id: catalogId }, { id: "345678" }] }, "META_CATALOG_MULTIPLE_LINKED"],
+    [{ data: [{ id: catalogId }], paging: { next: "https://graph.facebook.com/next?access_token=x" } }, "META_CATALOG_MULTIPLE_LINKED"],
+    [{}, "META_CATALOG_PROVIDER_REJECTED"],
+    [{ data: [{ id: "0123" }] }, "META_CATALOG_PROVIDER_REJECTED"],
+    [{ data: [{ id: catalogId, name: "bad\u0000name" }] }, "META_CATALOG_PROVIDER_REJECTED"],
+    [{ data: [{ id: catalogId, name: "x".repeat(201) }] }, "META_CATALOG_PROVIDER_REJECTED"],
+    [{ error: { code: 10, message: token } }, "META_CATALOG_PERMISSION_DENIED"],
+    [{ error: { code: 1, message: token } }, "META_CATALOG_PROVIDER_REJECTED"],
+  ])("never chooses between catalogs or returns provider data: %j", async (value, code) => {
+    const { client, request } = fixture([reply(value)]);
+    const failure = client.discoverLinkedCatalog(wabaId, token);
+    await expect(failure).rejects.toMatchObject(rejected(code));
+    await expect(failure).rejects.not.toMatchObject({ message: expect.stringContaining(token) });
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it("rejects malformed scope before any network request", async () => {
+    const { client, request } = fixture([]);
+    await expect(client.discoverLinkedCatalog("0", token)).rejects.toBeInstanceOf(MetaCatalogGraphError);
+    await expect(client.discoverLinkedCatalog(wabaId, "short")).rejects.toMatchObject(
+      rejected("META_CATALOG_REQUEST_REJECTED"));
+    expect(request).not.toHaveBeenCalled();
+  });
+});

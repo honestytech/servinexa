@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import {
   applicationEnvironment, canonicalJson, digest,
   type ChannelBinding, type ControlIdentity, type ManagedMetaCommerceBindingContext,
-  type ManagedMetaCommerceBindingView, type ManagedMetaCommerceHistoryPage,
+  type ManagedMetaCommerceBindingView, type ManagedMetaCommerceCatalogDiscovery, type ManagedMetaCommerceHistoryPage,
   type ManagedMetaCommerceProposal, type ManagedMetaCommerceProviderContext,
   type ProviderConnection, type StudioApplication,
 } from "@servinexa/contracts";
@@ -13,6 +13,7 @@ import { availabilityOf } from "../application/application-lifecycle.js";
 import { managedMetaCommerceChange, managedMetaCommerceHistoryQuery } from "../application/managed-meta-commerce.js";
 import type { ManagedMetaScope } from "../application/managed-meta.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
+import { MetaCatalogGraphError } from "./meta-catalog-graph.js";
 import { lockProductionWorkspaceSchema } from "./scoped-production-indexes.js";
 
 let migrationSource: string | undefined;
@@ -166,6 +167,10 @@ export class ManagedMetaCommerceBindings {
     clock(): number;
     revalidate(actor: ControlIdentity, client: PoolClient): Promise<void>;
     staticConnection(scope: ManagedMetaScope): boolean;
+    /** Confirmed read-only Graph lookup using this connection's own saved credential. */
+    discoverCatalog?(scope: ManagedMetaScope, context: ManagedMetaCommerceProviderContext): Promise<{
+      catalogId: string; name: string | null;
+    }>;
   }) {}
 
   private async scoped<T>(
@@ -238,6 +243,44 @@ export class ManagedMetaCommerceBindings {
   }
   history(actor: ControlIdentity, scope: ManagedMetaScope, query: Record<string, unknown> = {}, operator = false) {
     return this.scoped(actor, scope, operator, false, client => this.options.proposals.history(client, scope, query));
+  }
+  /**
+   * Explicitly confirmed, read-only discovery of the catalog Meta reports as
+   * linked to this connection's WhatsApp account. It persists nothing and holds
+   * no database lock across the provider call; the scope is rechecked after.
+   */
+  async discoverCatalog(actor: ControlIdentity, scope: ManagedMetaScope, value: unknown):
+    Promise<ManagedMetaCommerceCatalogDiscovery> {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).length !== 1 || (value as {confirmProviderCalls?: unknown}).confirmProviderCalls !== true)
+      return reject(422, "META_COMMERCE_CONFIRMATION_REQUIRED");
+    if (actor.role !== "admin") return reject(403, "FORBIDDEN");
+    const discover = this.options.discoverCatalog;
+    const ready = async (client: PoolClient, provider: ProviderConnection, app: StudioApplication) => {
+      if (this.options.staticConnection(scope)) return reject(403, "MANAGED_META_COMMERCE_READ_ONLY");
+      if (!discover || !await this.options.proposals.available(client))
+        return reject(503, "MANAGED_META_COMMERCE_DISABLED");
+      if (!await this.eligible(client, scope, provider, app)) return reject(409, "MANAGED_META_COMMERCE_NOT_READY");
+      return managedCommerceContext(provider)!;
+    };
+    const context = await this.scoped(actor, scope, false, false, ready);
+    let found: {catalogId: string; name: string | null};
+    try {
+      found = await discover!(scope, context);
+    } catch (error) {
+      if (error instanceof ControlRejected) throw error;
+      const code = error instanceof MetaCatalogGraphError ? error.code : "META_CATALOG_PROVIDER_REJECTED";
+      return reject(code === "META_CATALOG_PERMISSION_DENIED" ? 403
+        : code === "META_CATALOG_NOT_LINKED" || code === "META_CATALOG_MULTIPLE_LINKED" ? 409 : 502,
+      code === "META_CATALOG_REQUEST_REJECTED" || code === "META_CATALOG_CONFIGURATION_REJECTED" ||
+        code === "META_CATALOG_ASSET_PROOF_REJECTED" ? "META_CATALOG_PROVIDER_REJECTED" : code);
+    }
+    // A concurrent provider, route or app change discards the observation.
+    await this.scoped(actor, scope, false, false, async (client, provider, app) => {
+      if (canonicalJson(await ready(client, provider, app)) !== canonicalJson(context))
+        reject(409, "MANAGED_META_COMMERCE_CONTEXT_CHANGED");
+    });
+    return {context, catalog: {id: found.catalogId, name: found.name}, observed_at: this.options.clock()};
   }
   save(actor: ControlIdentity, scope: ManagedMetaScope, value: unknown) {
     const input = managedMetaCommerceChange(value);

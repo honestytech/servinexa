@@ -261,7 +261,18 @@ export interface SimulationResponse {
   view: string;
   mode: "mock" | "production" | "sandbox_http";
 }
+/**
+ * Optional guided-starter metadata. `choices` names existing public string
+ * variables whose defaults a customer may review before the draft is saved.
+ * It is presentation guidance only: it grants no capability, provider setup,
+ * publication or activation, and the Runtime never reads it.
+ */
+export interface StudioTemplateGuide {
+  kind: "whatsapp_commerce";
+  choices: string[];
+}
 export interface StudioTemplate extends ExperienceDocument {
   name: string;
   responses: Record<string, string>;
+  guide?: StudioTemplateGuide;
 }

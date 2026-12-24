@@ -5,6 +5,7 @@ import {
   controlMessage,
 } from "@servinexa/api-client";
 import {
+  canonicalJson,
   importLegacyMenu,
   parseExperience,
   parseJson,
@@ -15,6 +16,7 @@ import {
   type StudioVersion,
   type StudioAudit,
   type ChannelBinding,
+  type StudioTemplate,
 } from "@servinexa/contracts";
 import { visualMenu } from "./canonical-menu";
 import { canvasDefinition } from "./canvas-editing";
@@ -24,6 +26,42 @@ import {
   canonicalOnboarding,
   type CanonicalOnboarding,
 } from "./canonical-onboarding";
+
+/**
+ * Applies a guided starter's reviewed business choices to its variable
+ * defaults. Only variables the template itself lists may change; the result is
+ * an ordinary draft document that the API normalizes and validates as usual.
+ */
+export function applyTemplateChoices(
+  template: StudioTemplate,
+  choices: unknown,
+): StudioTemplate {
+  if (choices === undefined) return template;
+  if (!choices || typeof choices !== "object" || Array.isArray(choices))
+    throw new ApiError(422, "Check the business details for this starter.");
+  const allowed = new Set(template.guide?.choices ?? []);
+  const definition = parseExperience(parseJson(template.definition));
+  for (const [key, value] of Object.entries(choices)) {
+    const variable = definition.variables[key];
+    if (
+      !allowed.has(key) ||
+      variable?.type !== "string" ||
+      typeof value !== "string" ||
+      !value.trim() ||
+      [...value].length > (variable.max_length ?? 256) ||
+      [...value].some((character) => {
+        const code = character.codePointAt(0)!;
+        return code < 32 || code === 127;
+      })
+    )
+      throw new ApiError(422, "Check the business details for this starter.");
+    variable.default = value.trim();
+  }
+  return {
+    ...template,
+    definition: canonicalJson(parseExperience(definition)),
+  };
+}
 
 export const canonicalWorkspace =
   process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true";
@@ -266,6 +304,7 @@ export class ControlWorkspace extends Api {
           name?: string;
           description?: string;
           template_application_id?: string;
+          template_choices?: Record<string, string>;
           template?: number;
           menu?: MenuConfig;
           experience?: ExperienceDocument;
@@ -401,7 +440,7 @@ export class ControlWorkspace extends Api {
         const selected = (await this.control.templates()).items[body.template];
         if (!selected)
           throw new ApiError(422, "Choose an experience template.");
-        document = selected;
+        document = applyTemplateChoices(selected, body.template_choices);
       } else if (body?.menu) document = menuDocument(body.menu);
       else
         throw new ApiError(

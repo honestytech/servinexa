@@ -57,7 +57,7 @@ import {
   ManagedMetaCommerceBindings, ManagedMetaCommerceProposals,
   provisionManagedMetaCommerceSchema, verifyManagedMetaCommerceSchema,
 } from "../../apps/api/src/infrastructure/managed-meta-commerce.js";
-import { MetaCatalogGraphClient } from "../../apps/api/src/infrastructure/meta-catalog-graph.js";
+import { MetaCatalogGraphClient, MetaCatalogGraphError } from "../../apps/api/src/infrastructure/meta-catalog-graph.js";
 import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
@@ -320,6 +320,67 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         expect(await service.view(admin, item.account)).toMatchObject({configured: false, can_save: false});
         await expect(service.save(admin, item.account, await input(item, 1)))
           .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_READ_ONLY"});
+      });
+      it("discovers the linked catalog only after confirmation, with the connection's own scope, persisting nothing", async () => {
+        const item = await setup();
+        const identity = system.control.options.identity as CustomerControlIdentity;
+        const calls: unknown[] = [];
+        let answer: () => Promise<{catalogId: string; name: string | null}> =
+          async () => ({catalogId: "12345", name: "Synthetic catalog"});
+        const service = (staticConnection = false) => new ManagedMetaCommerceBindings({
+          pool: fixture.pool, proposals: new ManagedMetaCommerceProposals(webhook.appSlot, key), registry: managed,
+          appId: webhook.appId, graphVersion: "v27.0", appSlot: webhook.appSlot, clock: () => time,
+          revalidate: (actor, client) => identity.revalidate(actor, client), staticConnection: () => staticConnection,
+          discoverCatalog: async (scope, context) => { calls.push({scope, context}); return answer(); },
+        });
+        const confirm = {confirmProviderCalls: true};
+        for (const value of [undefined, {}, {confirmProviderCalls: "true"}, {...confirm, catalog_id: "1"}])
+          await expect(service().discoverCatalog(admin, item.account, value))
+            .rejects.toMatchObject({code: "META_COMMERCE_CONFIRMATION_REQUIRED"});
+        await expect(service(true).discoverCatalog(admin, item.account, confirm))
+          .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_READ_ONLY"});
+        await expect(service().discoverCatalog(admin, {...item.account, tenantId: "other-tenant"}, confirm))
+          .rejects.toMatchObject({status: 403});
+        await expect(service().discoverCatalog({...admin, role: "viewer"}, item.account, confirm))
+          .rejects.toMatchObject({status: 403});
+        await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='disabled' WHERE connection_id=$1`, [item.account.connectionId]);
+        await expect(service().discoverCatalog(admin, item.account, confirm))
+          .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_NOT_READY"});
+        await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='active' WHERE connection_id=$1`, [item.account.connectionId]);
+        expect(calls).toEqual([]);
+
+        const found = await service().discoverCatalog(admin, item.account, confirm);
+        const current = (await request(root(item) + "/binding", "admin")).json();
+        expect(found).toEqual({context: current.context, catalog: {id: "12345", name: "Synthetic catalog"}, observed_at: time});
+        expect(calls).toEqual([{scope: item.account, context: current.context}]);
+        expect((await request(root(item) + "/binding/history", "admin")).json()).toEqual({items: [], total: 0});
+        expect(current).toMatchObject({proposal: null});
+
+        for (const [code, status] of [["META_CATALOG_NOT_LINKED", 409], ["META_CATALOG_MULTIPLE_LINKED", 409],
+          ["META_CATALOG_PERMISSION_DENIED", 403], ["META_CATALOG_PROVIDER_REJECTED", 502],
+          ["META_CATALOG_ASSET_PROOF_REJECTED", 502]] as const) {
+          answer = async () => { throw new MetaCatalogGraphError(code); };
+          await expect(service().discoverCatalog(admin, item.account, confirm)).rejects.toMatchObject({
+            status, code: code === "META_CATALOG_ASSET_PROOF_REJECTED" ? "META_CATALOG_PROVIDER_REJECTED" : code,
+          });
+        }
+        answer = async () => { throw new Error("synthetic transport failure with secret detail"); };
+        await expect(service().discoverCatalog(admin, item.account, confirm))
+          .rejects.toMatchObject({status: 502, code: "META_CATALOG_PROVIDER_REJECTED"});
+
+        // A provider remap while Meta is answering discards the observation.
+        answer = async () => {
+          await fixture.pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}',to_jsonb(9)) WHERE id=$1`,
+            [item.account.connectionId]);
+          return {catalogId: "12345", name: null};
+        };
+        await expect(service().discoverCatalog(admin, item.account, confirm)).rejects.toMatchObject({
+          code: expect.stringMatching(/^MANAGED_META_COMMERCE_(CONTEXT_CHANGED|NOT_READY)$/),
+        });
+        expect((await request(root(item) + "/binding/history", "admin")).json()).toEqual({items: [], total: 0});
+        // The HTTP adapter requires the same explicit confirmation before any provider call.
+        expect((await request(root(item) + "/binding/catalog/discover", "admin", {})).json())
+          .toMatchObject({error: "META_COMMERCE_CONFIRMATION_REQUIRED"});
       });
       it("serves managed catalog reads and submitted carts without enabling settings, stock or checkout", async () => {
         const item = await setup();

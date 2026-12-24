@@ -8,6 +8,7 @@ import {
 } from "@servinexa/api-client";
 import type {
   ManagedMetaCommerceBindingView,
+  ManagedMetaCommerceCatalogDiscovery,
   ManagedMetaCommerceConfiguration,
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
@@ -16,6 +17,10 @@ import {
   MetaCommerceBindingHistory,
   MetaCommerceProposalDetails,
 } from "./meta-commerce-binding-details";
+import MetaCommerceGuide, {
+  type MetaCommerceGuideStep,
+} from "./meta-commerce-guide";
+import TechnicalDetails from "./technical-details";
 
 const setupFeedbackCodes = new Set([
   "INVALID_MANAGED_META_COMMERCE_BINDING",
@@ -24,6 +29,17 @@ const setupFeedbackCodes = new Set([
   "MANAGED_META_COMMERCE_READ_ONLY",
   "MANAGED_META_COMMERCE_CONTEXT_CHANGED",
   "MANAGED_META_COMMERCE_REVISION_CONFLICT",
+]);
+const discoveryFeedbackCodes = new Set([
+  "MANAGED_META_COMMERCE_DISABLED",
+  "MANAGED_META_COMMERCE_READ_ONLY",
+  "MANAGED_META_COMMERCE_NOT_READY",
+  "MANAGED_META_COMMERCE_CONTEXT_CHANGED",
+  "META_COMMERCE_CONFIRMATION_REQUIRED",
+  "META_CATALOG_NOT_LINKED",
+  "META_CATALOG_MULTIPLE_LINKED",
+  "META_CATALOG_PERMISSION_DENIED",
+  "META_CATALOG_PROVIDER_REJECTED",
 ]);
 
 export default function MetaCommerceBinding({
@@ -62,6 +78,9 @@ export default function MetaCommerceBinding({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [message, setMessage] = useState("");
+  const [found, setFound] =
+    useState<ManagedMetaCommerceCatalogDiscovery | null>(null);
+  const [discoveryError, setDiscoveryError] = useState("");
   const generation = useRef(0);
   const active = useRef(false);
   const connectionScope = JSON.stringify([
@@ -83,6 +102,8 @@ export default function MetaCommerceBinding({
     setBusy(false);
     setUncertain(false);
     setMessage("");
+    setFound(null);
+    setDiscoveryError("");
     return () => {
       generation.current++;
     };
@@ -116,6 +137,18 @@ export default function MetaCommerceBinding({
       view.proposal.context.phone_number_id !== view.context.phone_number_id ||
       view.proposal.context.graph_version !== view.context.graph_version);
   const blocked = busy || uncertain || !writable;
+  const savedSetup = !!view.proposal?.configuration && !staleProposal && !dirty;
+  const guideDone: MetaCommerceGuideStep[] = [];
+  const guideWaiting: MetaCommerceGuideStep[] = [];
+  if (view.context) guideDone.push("connected");
+  if (canSave) guideDone.push("reviewed");
+  else if (view.context) guideWaiting.push("reviewed");
+  if (target) guideDone.push("workflow");
+  if (catalog) guideDone.push("catalog");
+  if (savedSetup) {
+    guideDone.push("saved");
+    (view.has_active_binding ? guideDone : guideWaiting).push("activated");
+  }
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -178,6 +211,41 @@ export default function MetaCommerceBinding({
     }
   }
 
+  async function discover() {
+    if (active.current || uncertain || !writable) return;
+    if (
+      !window.confirm(
+        t(
+          "Ask Meta which catalog is connected to this WhatsApp account? Servinexa makes one read-only Meta request with this connection. Nothing is saved, published or activated.",
+        ),
+      )
+    )
+      return;
+    active.current = true;
+    const attempt = generation.current;
+    setBusy(true);
+    setDiscoveryError("");
+    setFound(null);
+    try {
+      const result = await client.discoverCatalog(application, connection);
+      if (attempt !== generation.current) return;
+      setFound(result);
+      setCatalog(result.catalog.id);
+    } catch (error) {
+      if (attempt === generation.current)
+        setDiscoveryError(
+          error instanceof Error && discoveryFeedbackCodes.has(error.message)
+            ? controlMessage(error.message)
+            : "The connected catalog could not be found. Nothing was saved; try again later.",
+        );
+    } finally {
+      if (attempt === generation.current) {
+        active.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
   async function reload() {
     if (active.current) return;
     if (
@@ -228,6 +296,7 @@ export default function MetaCommerceBinding({
           "Saving never calls Meta or activates a workflow. It pauses any existing routing for this connection until a separate activation decision.",
         )}
       </p>
+      <MetaCommerceGuide done={guideDone} waiting={guideWaiting} />
       {view.proposal && (
         <MetaCommerceProposalDetails proposal={view.proposal} />
       )}
@@ -246,22 +315,66 @@ export default function MetaCommerceBinding({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (!catalog) {
+              setMessage("Find your connected catalog before saving.");
+              return;
+            }
             void save({ catalog_id: catalog, accept_order_requests: accept });
           }}
         >
           <fieldset disabled={blocked}>
-            <Label htmlFor={id + "-catalog"}>
-              {t("Existing Meta catalog ID")}
-            </Label>
-            <Input
-              id={id + "-catalog"}
-              required
-              inputMode="numeric"
-              pattern="[1-9][0-9]{0,31}"
-              maxLength={32}
-              value={catalog}
-              onChange={(event) => setCatalog(event.target.value)}
-            />
+            <p>
+              {t(
+                "Your products, prices and images stay in your Meta catalog. Servinexa only asks Meta which catalog is connected to this WhatsApp account.",
+              )}
+            </p>
+            <Button type="button" onClick={() => void discover()}>
+              {t("Find my connected catalog")}
+            </Button>
+            {found && found.catalog.id === catalog ? (
+              <p role="status">
+                {t("Meta reports this connected catalog:")}{" "}
+                <strong>
+                  {found.catalog.name ?? t("Unnamed Meta catalog")}
+                </strong>
+              </p>
+            ) : (
+              catalog && (
+                <p>
+                  {t(
+                    catalog === (view.proposal?.configuration?.catalog_id ?? "")
+                      ? "A catalog is selected in the saved setup."
+                      : "A catalog is selected for this setup.",
+                  )}
+                </p>
+              )
+            )}
+            {catalog && (
+              <TechnicalDetails
+                id={catalog}
+                label={t("Catalog ID")}
+                name={
+                  found?.catalog.name ?? t("Managed WhatsApp commerce setup")
+                }
+              />
+            )}
+            <details className="technical-details">
+              <summary>{t("Enter a catalog ID instead (advanced)")}</summary>
+              <Label htmlFor={id + "-catalog"}>
+                {t("Existing Meta catalog ID")}
+              </Label>
+              <Input
+                id={id + "-catalog"}
+                inputMode="numeric"
+                pattern="[1-9][0-9]{0,31}"
+                maxLength={32}
+                value={catalog}
+                onChange={(event) => {
+                  setCatalog(event.target.value);
+                  setFound(null);
+                }}
+              />
+            </details>
             <Label htmlFor={id + "-requests"}>
               {t("Collect submitted-cart requests")}
             </Label>
@@ -286,6 +399,11 @@ export default function MetaCommerceBinding({
       <Button type="button" disabled={busy} onClick={() => void reload()}>
         {t("Reload saved commerce setup")}
       </Button>
+      {discoveryError && (
+        <MessageBar role="alert" intent="error">
+          {t(discoveryError)}
+        </MessageBar>
+      )}
       {message && (
         <MessageBar intent={uncertain ? "warning" : "info"}>
           {t(message)}

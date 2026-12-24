@@ -1,6 +1,7 @@
 import type {
   ManagedMetaCommerceBindingChange,
   ManagedMetaCommerceBindingView,
+  ManagedMetaCommerceCatalogDiscovery,
   ManagedMetaCommerceHistoryPage,
 } from "@servinexa/contracts";
 import type { JsonApi } from "./api.js";
@@ -35,6 +36,16 @@ export class ManagedMetaCommerceClient {
       managedMetaCommerceBindingPath(application, connection),
       change,
       "PUT",
+    );
+  }
+
+  /** Calls Meta once, read-only, after the Developer's explicit confirmation. */
+  discoverCatalog(application: string, connection: string) {
+    return this.api.request<ManagedMetaCommerceCatalogDiscovery>(
+      managedMetaCommerceBindingPath(application, connection) +
+        "/catalog/discover",
+      { confirmProviderCalls: true },
+      "POST",
     );
   }
 

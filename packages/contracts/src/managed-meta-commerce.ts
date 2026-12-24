@@ -44,3 +44,19 @@ export interface ManagedMetaCommerceHistoryPage {
   items: ManagedMetaCommerceProposal[];
   total: number;
 }
+
+/** Explicitly confirmed, read-only discovery of the catalog Meta reports as linked. */
+export interface ManagedMetaCommerceCatalogDiscoveryRequest {
+  confirmProviderCalls: true;
+}
+
+/**
+ * The single catalog Meta reported as connected to the saved WhatsApp account
+ * at `observed_at`. Nothing is persisted; saving a proposal remains separate,
+ * and later activation still re-proves access. `name` is provider-authored.
+ */
+export interface ManagedMetaCommerceCatalogDiscovery {
+  context: ManagedMetaCommerceProviderContext;
+  catalog: { id: string; name: string | null };
+  observed_at: number;
+}

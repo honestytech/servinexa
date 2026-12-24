@@ -2163,4 +2163,16 @@ export const frenchMessages: Record<string, string> = {
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
   "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.":
     "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Connexions.",
+  "Business name shown to shoppers":
+    "Nom de l’entreprise affiché aux acheteurs",
+  "For example, the name customers know you by.":
+    "Par exemple, le nom sous lequel vos clients vous connaissent.",
+  "Contact details shown to shoppers": "Coordonnées affichées aux acheteurs",
+  "Phone, email or opening hours customers can use to reach you.":
+    "Téléphone, e-mail ou horaires d’ouverture pour vous joindre.",
+  "Your business details": "Informations sur votre entreprise",
+  "This WhatsApp shop starter points shoppers to your existing Meta catalog and explains that a sent cart is a purchase request, not a confirmed order, stock reservation or payment. You can change all text later; advanced canvas editing is optional.":
+    "Ce modèle de boutique WhatsApp oriente les acheteurs vers votre catalogue Meta existant et explique qu’un panier envoyé est une demande d’achat, et non une commande confirmée, une réservation de stock ou un paiement. Vous pourrez modifier tout le texte ensuite ; l’édition avancée du canevas est facultative.",
+  "Check the business details for this starter.":
+    "Vérifiez les informations de l’entreprise pour ce modèle.",
 };

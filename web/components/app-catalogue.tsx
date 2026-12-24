@@ -39,7 +39,12 @@ import {
 } from "../lib/menu";
 import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { TemplateText } from "./template-text";
-import type { ApplicationEnvironment } from "@servinexa/contracts";
+import {
+  parseExperience,
+  parseJson,
+  type ApplicationEnvironment,
+  type StudioTemplateGuide,
+} from "@servinexa/contracts";
 import {
   appEnvironment,
   EnvironmentBadge,
@@ -50,7 +55,37 @@ import {
   providerGuidance,
 } from "./application-environment";
 
-function CreateAppDialog({
+/** Localized labels for the source-owned business choices a guided starter exposes. */
+const guidedChoiceLabels: Record<string, { label: string; hint: string }> = {
+  business_name: {
+    label: "Business name shown to shoppers",
+    hint: "For example, the name customers know you by.",
+  },
+  contact_details: {
+    label: "Contact details shown to shoppers",
+    hint: "Phone, email or opening hours customers can use to reach you.",
+  },
+};
+type ExperienceOption = {
+  name: string;
+  definition?: string;
+  guide?: StudioTemplateGuide;
+};
+function guidedChoices(option: ExperienceOption | undefined) {
+  if (!option?.guide || !option.definition) return [];
+  try {
+    const variables = parseExperience(parseJson(option.definition)).variables;
+    return option.guide.choices.filter(
+      (key) =>
+        Object.hasOwn(guidedChoiceLabels, key) &&
+        variables[key]?.type === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function CreateAppDialog({
   api,
   identity,
   apps,
@@ -72,13 +107,17 @@ function CreateAppDialog({
   const [mode, setMode] = useState<"clone" | "starter" | "experience">(
     canonical ? "experience" : apps.length ? "clone" : "starter",
   );
-  const [experiences, setExperiences] = useState<{ name: string }[]>([]);
+  const [experiences, setExperiences] = useState<ExperienceOption[]>([]);
   const [experienceIndex, setExperienceIndex] = useState("");
+  const [choiceValues, setChoiceValues] = useState<Record<string, string>>({});
+  const selectedExperience =
+    experienceIndex === "" ? undefined : experiences[Number(experienceIndex)];
+  const choiceKeys = guidedChoices(selectedExperience);
   useEffect(() => {
     let active = true;
     if (canonical)
       void api
-        .request<{ items: { name: string }[] }>("/templates")
+        .request<{ items: ExperienceOption[] }>("/templates")
         .then((result) => {
           if (active) {
             setExperiences(result.items);
@@ -152,7 +191,8 @@ function CreateAppDialog({
             app.id === template && app.customer_id === identity.customer.id,
         )
       : mode === "experience"
-        ? experienceIndex !== ""
+        ? experienceIndex !== "" &&
+          choiceKeys.every((key) => !!choiceValues[key]?.trim())
         : starterReady && approved);
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -167,7 +207,19 @@ function CreateAppDialog({
         ...(mode === "clone"
           ? { template_application_id: template }
           : mode === "experience"
-            ? { template: Number(experienceIndex) }
+            ? {
+                template: Number(experienceIndex),
+                ...(choiceKeys.length
+                  ? {
+                      template_choices: Object.fromEntries(
+                        choiceKeys.map((key) => [
+                          key,
+                          choiceValues[key]!.trim(),
+                        ]),
+                      ),
+                    }
+                  : {}),
+              }
             : { menu: starter }),
       });
       if (app.customer_id !== identity.customer.id)
@@ -321,7 +373,10 @@ function CreateAppDialog({
                   aria-label={ui("Experience template")}
                   value={experienceIndex}
                   required
-                  onChange={(event) => setExperienceIndex(event.target.value)}
+                  onChange={(event) => {
+                    setExperienceIndex(event.target.value);
+                    setChoiceValues({});
+                  }}
                 >
                   <option value="">
                     {ui("Choose an experience template")}
@@ -333,6 +388,33 @@ function CreateAppDialog({
                   ))}
                 </Select>
               </Label>
+              {selectedExperience?.guide?.kind === "whatsapp_commerce" && (
+                <div className="starter-fields">
+                  <h3>{ui("Your business details")}</h3>
+                  <p className="muted small">
+                    {ui(
+                      "This WhatsApp shop starter points shoppers to your existing Meta catalog and explains that a sent cart is a purchase request, not a confirmed order, stock reservation or payment. You can change all text later; advanced canvas editing is optional.",
+                    )}
+                  </p>
+                  {choiceKeys.map((key) => (
+                    <Label key={key}>
+                      {ui(guidedChoiceLabels[key]!.label)}
+                      <Input
+                        required
+                        maxLength={256}
+                        value={choiceValues[key] ?? ""}
+                        placeholder={ui(guidedChoiceLabels[key]!.hint)}
+                        onChange={(event) =>
+                          setChoiceValues((current) => ({
+                            ...current,
+                            [key]: event.target.value,
+                          }))
+                        }
+                      />
+                    </Label>
+                  ))}
+                </div>
+              )}
               <p className="muted small">
                 {ui(
                   "Templates create independent editable drafts. Configure your content, prices and API integrations before use. No real request or payment is sent when creating an app.",

@@ -78,10 +78,62 @@ managed-commerce schema and protected managed routing are configured, **Managed
 WhatsApp commerce setup** lets the workspace Developer save the catalog
 association and whether submitted-cart requests may be collected.
 
-This is the intermediate configuration surface, not the final guided Meta
-onboarding or a supplied commerce starter workflow. It does not discover or
-verify catalog ownership. A catalog ID entered here is a proposed association,
-not proof that Meta permits its use.
+### Guided setup and the WhatsApp shop starter
+
+The setup panel shows an ordered checklist derived only from existing server
+state: connected Meta account and number (customer
+[Embedded Signup](meta-embedded-signup.md), where the customer picks their
+existing business and number in Meta's own window), Servinexa connection
+review, a published workflow saved as the WhatsApp candidate, the connected
+catalog, the saved draft proposal and separate Operator activation. The
+checklist never performs, tests or implies any of these steps. It also states
+that seller order decisions, shopper status messages and payments are not
+available in this setup.
+
+**Find my connected catalog** replaces typing a catalog ID. After the Developer
+confirms, `POST …/providers/:id/commerce/binding/catalog/discover` with exactly
+`{"confirmProviderCalls":true}` makes one bounded, read-only
+`GET /<WABA>/product_catalogs?fields=id,name&limit=2` request with this
+connection's own saved credential. No operator credential, publication grant
+or Sandbox quota is used. The connection must be eligible to save a proposal
+(Developer, active Production app, approved unexpired provider revision, active
+managed route); otherwise `MANAGED_META_COMMERCE_NOT_READY`. No database lock is
+held across the request, and the scope/context is rechecked afterwards
+(`MANAGED_META_COMMERCE_CONTEXT_CHANGED` discards the observation). The result
+`{context,catalog:{id,name},observed_at}` is **not persisted**: it only fills the
+unsaved form, and saving remains the separate local proposal described below.
+Servinexa never chooses between catalogs or follows provider pagination:
+
+| Meta answer | Code | Customer action |
+| --- | --- | --- |
+| No connected catalog | `META_CATALOG_NOT_LINKED` (409) | Connect the existing catalog to the WhatsApp account in Commerce Manager |
+| More than one, or paginated | `META_CATALOG_MULTIPLE_LINKED` (409) | Keep only the catalog to sell from connected |
+| Permission denial | `META_CATALOG_PERMISSION_DENIED` (403) | Grant catalog access to the Servinexa app in Meta Business settings |
+| Malformed or other failure | `META_CATALOG_PROVIDER_REJECTED` (502) | Retry later; nothing was saved |
+
+The catalog name is provider-authored and shown untranslated; the ID stays in
+collapsed Technical details. A manual catalog-ID field remains available as an
+advanced, collapsed fallback. Discovery is an observation at one point in time,
+not activation authority: later activation and every native send still re-prove
+catalog access and the WABA association. Meta permissions such as
+`catalog_management` and the business asset assignment remain external
+prerequisites that this request cannot grant.
+
+**Create app > Experience template > WhatsApp shop (EN) / Boutique WhatsApp
+(FR)** is a Servinexa-authored, capability-free menu starter. Before creation,
+the customer enters the business name and contact details shown to shoppers;
+only the template's listed public string variables can change. Creating the app
+saves an ordinary Sandbox draft: nothing is published, promoted, bound or
+activated, and no provider call is made. All text stays editable later; advanced
+canvas editing is optional. The starter points shoppers to the merchant's
+existing Meta catalogue and states that a sent cart is a purchase request that
+does not confirm the order, reserve stock or take payment. It maps no native
+catalogue presentations and contains no seller-decision, notification or
+payment steps. The guide metadata is presentation-only and is never read by the
+Runtime. Existing template indexes are unchanged; the starters are appended.
+
+A saved catalog ID remains a proposed association, not proof that Meta permits
+its use.
 
 Each explicit save captures the current provider revision, Meta assets, candidate
 binding and publication. It requires the current proposal revision and explicit

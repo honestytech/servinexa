@@ -31,6 +31,10 @@ export function registerMetaCommerce(
     const {appId, id} = request.params as {appId: string; id: string};
     return service.saveBinding(actor(request), appId, id, request.body);
   });
+  app.post(root + "/binding/catalog/discover", {bodyLimit: 1024, schema: {params}}, request => {
+    const {appId, id} = request.params as {appId: string; id: string};
+    return service.discoverBindingCatalog(actor(request), appId, id, request.body);
+  });
   app.get(root + "/binding/history", {schema: {params}}, request => {
     const {appId, id} = request.params as {appId: string; id: string};
     return service.bindingHistory(actor(request), appId, id, request.query as Record<string, unknown>);

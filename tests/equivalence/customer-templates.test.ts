@@ -5,7 +5,7 @@ import {
   type ExecutionState,
 } from "@servinexa/contracts";
 import { TransitionEngine, type TransitionOutcome } from "@servinexa/runtime";
-import { customerExperienceTemplates } from "../../apps/api/src/application/experience-templates.js";
+import { commerceStarterTemplates, customerExperienceTemplates } from "../../apps/api/src/application/experience-templates.js";
 import { normalizeExperienceDocument } from "../../apps/api/src/application/experience-document.js";
 import { validateChannelPresentation } from "../../apps/api/src/application/channels.js";
 import { GoogleControlIdentity } from "../../apps/api/src/infrastructure/google-identity.js";
@@ -353,6 +353,41 @@ describe("customer-owned experience starters", () => {
         if (outcome.status === "completed")
           expect(outcome.interaction.message).not.toContain("SYNTHETIC-BILL");
       }
+    },
+  );
+  it("appends guided starters without moving existing template indexes", () => {
+    const names = templates.map((item) => item.name);
+    expect(names.slice(-2)).toEqual(["WhatsApp shop (EN)", "Boutique WhatsApp (FR)"]);
+    expect(names.slice(0, -2).some((name) => /WhatsApp shop|Boutique WhatsApp/.test(name))).toBe(false);
+    expect(templates.slice(0, -2).every((item) => item.guide === undefined)).toBe(true);
+  });
+  it.each(["en", "fr"] as const)(
+    "runs the %s WhatsApp shop starter as a capability-free draft that promises no seller or payment outcome",
+    (locale) => {
+      const template = commerceStarterTemplates().find(
+        (item) => parseExperience(parseJson(item.definition)).id === `starter-whatsapp-shop-${locale}`,
+      )!;
+      expect(template.guide).toEqual({ kind: "whatsapp_commerce", choices: ["business_name", "contact_details"] });
+      const definition = parseExperience(parseJson(template.definition));
+      expect(definition.capability_refs).toEqual({});
+      expect(Object.values(definition.nodes).every((node) => node.type === "menu" || node.type === "end")).toBe(true);
+      const all = Object.values(definition.messages).join(" ");
+      expect(all).not.toMatch(/\b(paid|accepted|confirmed order|reserved)\b|payé|acceptée|réservé /i);
+      definition.variables!.business_name!.default = "Synthetic Shop";
+      definition.variables!.contact_details!.default = "Synthetic contact line";
+      const engine = new TransitionEngine(definition);
+      let outcome = engine.initialize({ execution_id: "shop-" + locale });
+      expect(outcome.status === "error" ? "" : outcome.interaction.message).toContain("Synthetic Shop");
+      outcome = engine.advance(state(outcome), { type: "selection", choice_id: "2" });
+      const ordering = outcome.status === "error" ? "" : outcome.interaction.message;
+      expect(ordering).toContain("Synthetic Shop");
+      expect(ordering).toMatch(locale === "en"
+        ? /does not confirm the order, reserve stock or take payment/
+        : /ne confirme pas la commande, ne réserve pas de stock et n'effectue aucun paiement/);
+      outcome = engine.advance(state(outcome), { type: "selection", choice_id: "1" });
+      expect(outcome.status === "error" ? "" : outcome.interaction.message).toContain("Synthetic contact line");
+      outcome = engine.advance(state(outcome), { type: "selection", choice_id: "9" });
+      expect(outcome.status).toBe("completed");
     },
   );
 });
