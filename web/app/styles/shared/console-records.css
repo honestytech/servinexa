@@ -1,0 +1,182 @@
+/*
+ * Record panels on the Operate pages (approved canvas: Delivery, Versions,
+ * Connections): a card that holds a records table or an empty state becomes
+ * one bordered panel with a 40 px title bar, full-width table rows, a ruled
+ * pagination footer and a centred empty state. Cards without records (forms)
+ * keep the general card style from console.css.
+ */
+.app-shell main .card:has(.fui-Table, .empty-state) {
+  padding: 0;
+  overflow: hidden;
+  background: var(--cx-surface);
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .card:has(.fui-Table, .empty-state)
+  > .fui-Card {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.app-shell main .card:has(.fui-Table, .empty-state) .card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--cx-border);
+}
+.app-shell main .card:has(.fui-Table, .empty-state) .card-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.app-shell main .card:has(.fui-Table, .empty-state) .card-heading h2 svg {
+  width: 14px;
+  height: 14px;
+  color: var(--cx-muted);
+}
+.app-shell main .card:has(.fui-Table, .empty-state) > .fui-Card > p {
+  margin: 0;
+  padding: 8px 12px 0;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.app-shell
+  main
+  .card:has(.fui-Table, .empty-state)
+  > .fui-Card
+  > p:last-of-type {
+  padding-bottom: 8px;
+}
+.app-shell
+  main
+  .card:has(.fui-Table, .empty-state)
+  > .fui-Card
+  > .fui-MessageBar {
+  margin: 8px 12px 0;
+}
+
+/* Table: grey header row, 12 px cells, soft row rules. */
+.app-shell main .card:has(.fui-Table) .table-scroll {
+  margin: 0;
+  border-top: 1px solid var(--cx-border);
+}
+.fui-FluentProvider .app-shell main .card .fui-Table {
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableHeader .fui-TableRow {
+  border-bottom: 0;
+  background: #f9fafb;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableHeaderCell {
+  min-height: 0;
+  height: auto;
+  padding: 7px 12px;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableHeaderCell__button {
+  min-height: 0;
+  padding: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableBody .fui-TableRow {
+  border-top: 1px solid var(--cx-border-soft);
+  border-bottom: 0;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableBody .fui-TableRow:hover {
+  background: #fafafb;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableCell {
+  min-height: 0;
+  padding: 8px 12px;
+  vertical-align: middle;
+}
+.fui-FluentProvider .app-shell main .card .fui-TableCell .fui-Button {
+  min-width: var(--cx-control);
+  min-height: var(--cx-control);
+}
+
+/* Pagination footer. */
+.app-shell main .card .history-pagination {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--cx-border);
+  gap: 8px 12px;
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .card
+  .history-pagination
+  :is(.fui-Select, .fui-Select__select) {
+  min-height: var(--cx-control);
+  height: var(--cx-control);
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .app-shell main .card .history-pagination .fui-Label {
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.fui-FluentProvider .app-shell main .card .history-page-actions .fui-Button {
+  min-width: var(--cx-control);
+  width: var(--cx-control);
+  min-height: var(--cx-control);
+  height: var(--cx-control);
+  padding: 0;
+}
+
+/* Empty state: centred inside the panel, not a dashed box. */
+.app-shell main .card .empty-state {
+  margin: 0;
+  padding: 40px 16px;
+  border: 0;
+  border-top: 1px solid var(--cx-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+.app-shell main .card .card-heading + .empty-state {
+  border-top: 0;
+}
+/* Row icon actions follow the console control size (32 px, 44 px on touch). */
+.fui-FluentProvider
+  .app-shell
+  main
+  .card
+  .fui-TableCell
+  button.action-button--icon {
+  inline-size: var(--cx-control);
+  min-inline-size: var(--cx-control);
+  max-inline-size: var(--cx-control);
+  block-size: var(--cx-control);
+  min-block-size: var(--cx-control);
+}
+.app-shell main .card .fui-TableCell .action-button-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.app-shell main .card > .fui-Card > .fui-MessageBar:first-child {
+  margin: 12px 12px 4px;
+}
+.app-shell main .card .history-table-controls {
+  margin: 0;
+  padding: 8px 12px;
+}
