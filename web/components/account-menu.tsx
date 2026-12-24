@@ -41,17 +41,21 @@ export function AccountMenu({
 
   useEffect(() => {
     if (!open) return;
+    // A modal opened from the panel (email sign-in) returns focus to its
+    // opener inside the panel, so keep the panel while any modal is open,
+    // backdrop clicks included. Non-modal canvas editors do not hold it open.
+    const modalOpen = () =>
+      !!document.querySelector(
+        '[role="dialog"][aria-modal="true"], [role="alertdialog"]',
+      );
     const outside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || root.current?.contains(target)) return;
-      // Dialogs opened from the panel render in a portal: leave the panel be.
-      if (target instanceof Element && target.closest('[role="dialog"]'))
-        return;
+      if (modalOpen()) return;
       setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || document.querySelector('[role="dialog"]'))
-        return;
+      if (event.key !== "Escape" || modalOpen()) return;
       setOpen(false);
       toggle.current?.focus();
     };

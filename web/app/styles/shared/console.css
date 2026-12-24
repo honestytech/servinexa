@@ -120,9 +120,10 @@
 }
 .fui-FluentProvider .app-shell.sidebar-collapsed .nav-item,
 .fui-FluentProvider .app-shell.sidebar-collapsed .back-to-apps {
-  width: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  /* 40 px with a mouse, 44 px (--cx-control) on touch screens. */
+  width: max(40px, var(--cx-control));
+  min-width: max(40px, var(--cx-control));
+  min-height: max(40px, var(--cx-control));
   padding: 0;
   justify-content: center;
 }
@@ -1104,7 +1105,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 36px;
+  min-height: max(36px, var(--cx-control));
   padding: 0 10px;
   box-sizing: border-box;
   border: 0;
