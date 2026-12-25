@@ -18,7 +18,15 @@ import {
   type ExperienceNode,
   type VariableDefinition,
 } from "@servinexa/contracts";
-import { Button, Input, Label, MessageBar, Select, Textarea } from "./ui";
+import {
+  Button,
+  Input,
+  Label,
+  MessageBar,
+  Modal,
+  Select,
+  Textarea,
+} from "./ui";
 import JsonEditor from "./json-editor";
 import ApiRouting from "./api-routing";
 import { ChoiceVariables } from "./shared-variables";
@@ -42,11 +50,14 @@ export default function CanvasStepEditor({
   id,
   onApply,
   onClose,
+  closeRequest,
 }: {
   document: ExperienceDocument;
   id: string;
   onApply: (value: ExperienceDocument) => void;
   onClose: () => void;
+  /** Receives this editor's guarded close, for Escape handled outside it. */
+  closeRequest?: { current: (() => void) | null };
 }) {
   const { t } = useLocale();
   const editorId = useId();
@@ -108,6 +119,44 @@ export default function CanvasStepEditor({
         : { ...current, [field]: !valid },
     );
   }, []);
+  // What the editor opened with, to tell whether closing loses edits.
+  let editState: string;
+  try {
+    editState = canonicalJson(
+      { node, name, message, additionalVariables },
+      false,
+    );
+  } catch {
+    // Content that cannot be encoded is treated as an unapplied edit.
+    editState = "unencodable";
+  }
+  const [openedState] = useState(editState);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  // Child editors that stage input before applying it report here, one
+  // key each, so a clean child cannot clear another child's edits.
+  const [stagedFields, setStagedFields] = useState<Record<string, boolean>>({});
+  const stagedDirty = Object.values(stagedFields).some(Boolean);
+  const setStaged = useCallback((field: string, dirty: boolean) => {
+    setStagedFields((current) =>
+      (current[field] ?? false) === dirty
+        ? current
+        : { ...current, [field]: dirty },
+    );
+  }, []);
+  const requestClose = () => {
+    // Invalid fields (such as unparsable Step configuration JSON) hold edits
+    // that never reached the snapshot, so they also need confirmation.
+    if (editState !== openedState || invalid || stagedDirty)
+      setDiscardOpen(true);
+    else onClose();
+  };
+  useLayoutEffect(() => {
+    if (!closeRequest) return;
+    closeRequest.current = requestClose;
+    return () => {
+      closeRequest.current = null;
+    };
+  });
   const form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     const editor = form.current?.closest<HTMLElement>(".canvas-step-editor");
@@ -209,6 +258,59 @@ export default function CanvasStepEditor({
       );
     }
   };
+  const typeLabels: Record<ExperienceNode["type"], string> = {
+    menu: "Menu",
+    collect: "Collect an answer",
+    decision: "Decision",
+    action: "API action",
+    end: "End session",
+  };
+  function keepCurrentType() {
+    setPendingType(null);
+    setError("");
+    // Return focus to the control that opened the confirmation.
+    setTimeout(() =>
+      window.document.getElementById(`${editorId}-type`)?.focus(),
+    );
+  }
+  function confirmTypeChange() {
+    if (!pendingType) return;
+    try {
+      const changed = changeCanvasStepType(
+        workingDocument(),
+        id,
+        pendingType,
+        t("Continue"),
+      );
+      const changedDefinition = canvasDefinition(changed);
+      const replacement = cloneJson(changedDefinition.nodes[id]!);
+      if (
+        (node.type === "menu" || node.type === "collect") &&
+        (replacement.type === "menu" || replacement.type === "collect") &&
+        node.navigation
+      )
+        replacement.navigation = cloneJson(node.navigation);
+      if (node.type === "decision" && !message) setMessage(name);
+      setAdditionalVariables(
+        Object.fromEntries(
+          Object.entries(changedDefinition.variables).filter(
+            ([key]) => !Object.hasOwn(sourceDefinition.variables, key),
+          ),
+        ),
+      );
+      setNode(replacement);
+      setPendingType(null);
+      setInvalidFields({});
+      setExpandedChoice(0);
+      setError("");
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Check this step's choices, variables and routes before applying.",
+      );
+    }
+  }
   return (
     <section
       className="canvas-step-editor studio-properties nodrag nopan nowheel"
@@ -217,9 +319,12 @@ export default function CanvasStepEditor({
       aria-label={t("Edit step")}
       onKeyDown={(event) => {
         event.stopPropagation();
+        // Keys from the type-change dialog bubble here through the React
+        // portal; that dialog handles its own Escape.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.key === "Escape") {
           event.preventDefault();
-          onClose();
+          requestClose();
         }
       }}
     >
@@ -240,7 +345,7 @@ export default function CanvasStepEditor({
             type="button"
             className="icon-button"
             icon={<X />}
-            onClick={onClose}
+            onClick={requestClose}
           >
             {t("Close step editor")}
           </Button>
@@ -296,7 +401,95 @@ export default function CanvasStepEditor({
           ))}
         </div>
         <div className="canvas-step-fields">
-          {error && <MessageBar role="alert">{t(error)}</MessageBar>}
+          {pendingType && (
+            <Modal
+              busy={false}
+              onClose={keepCurrentType}
+              aria-labelledby={`${editorId}-type-title`}
+              aria-describedby={`${editorId}-type-description`}
+            >
+              <h2 id={`${editorId}-type-title`}>{t("Change node type?")}</h2>
+              <dl className="details-list publish-summary">
+                <div>
+                  <dt>{t("Step name")}</dt>
+                  <dd>{name || id}</dd>
+                </div>
+                <div>
+                  <dt>{t("Current type")}</dt>
+                  <dd>{t(typeLabels[node.type])}</dd>
+                </div>
+                <div>
+                  <dt>{t("New type")}</dt>
+                  <dd>{t(typeLabels[pendingType])}</dd>
+                </div>
+              </dl>
+              <p id={`${editorId}-type-description`}>
+                {t(
+                  "Changing type replaces choices, conditions, API mappings and other type-specific settings. Incoming connections, step name, message and position are kept where compatible. Review the new outgoing routes before applying.",
+                )}
+              </p>
+              {error && (
+                <div className="inline-error" role="alert">
+                  {t(error)}
+                </div>
+              )}
+              <div className="dialog-actions">
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={keepCurrentType}
+                >
+                  {t("Keep current type")}
+                </Button>
+                <Button
+                  type="button"
+                  className="primary"
+                  onClick={confirmTypeChange}
+                >
+                  {t("Change node type")}
+                </Button>
+              </div>
+            </Modal>
+          )}
+          {discardOpen && (
+            <Modal
+              busy={false}
+              onClose={() => setDiscardOpen(false)}
+              aria-labelledby={`${editorId}-discard-title`}
+              aria-describedby={`${editorId}-discard-description`}
+            >
+              <h2 id={`${editorId}-discard-title`}>
+                {t("Discard unapplied changes?")}
+              </h2>
+              <p id={`${editorId}-discard-description`}>
+                {t(
+                  "This step has edits you have not applied. Closing the editor discards them.",
+                )}
+              </p>
+              <div className="dialog-actions">
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setDiscardOpen(false)}
+                >
+                  {t("Keep editing")}
+                </Button>
+                <Button
+                  type="button"
+                  className="secondary danger"
+                  onClick={() => {
+                    setDiscardOpen(false);
+                    onClose();
+                  }}
+                >
+                  {t("Discard changes")}
+                </Button>
+              </div>
+            </Modal>
+          )}
+          {error && !pendingType && (
+            <MessageBar role="alert">{t(error)}</MessageBar>
+          )}
           <div
             className="canvas-step-tab"
             role="tabpanel"
@@ -307,6 +500,7 @@ export default function CanvasStepEditor({
             <Label>
               {t("Node type")}
               <Select
+                id={`${editorId}-type`}
                 aria-label={t("Node type")}
                 value={pendingType ?? node.type}
                 onChange={(event) => {
@@ -348,80 +542,8 @@ export default function CanvasStepEditor({
             )}
             {!Object.keys(definition.capability_refs).length && (
               <p className="muted small">
-                {t(
-                  "Configure an API in Connections to use an API action.",
-                )}
+                {t("Configure an API in Connections to use an API action.")}
               </p>
-            )}
-            {pendingType && (
-              <div
-                role="group"
-                aria-label={t("Confirm node type change")}
-                className="canvas-options-section"
-              >
-                <p>
-                  {t(
-                    "Changing type replaces choices, conditions, API mappings and other type-specific settings. Incoming connections, step name, message and position are kept where compatible. Review the new outgoing routes before applying.",
-                  )}
-                </p>
-                <Button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      const changed = changeCanvasStepType(
-                        workingDocument(),
-                        id,
-                        pendingType,
-                        t("Continue"),
-                      );
-                      const changedDefinition = canvasDefinition(changed);
-                      const replacement = cloneJson(
-                        changedDefinition.nodes[id]!,
-                      );
-                      if (
-                        (node.type === "menu" || node.type === "collect") &&
-                        (replacement.type === "menu" ||
-                          replacement.type === "collect") &&
-                        node.navigation
-                      )
-                        replacement.navigation = cloneJson(node.navigation);
-                      if (node.type === "decision" && !message)
-                        setMessage(name);
-                      setAdditionalVariables(
-                        Object.fromEntries(
-                          Object.entries(changedDefinition.variables).filter(
-                            ([key]) =>
-                              !Object.hasOwn(sourceDefinition.variables, key),
-                          ),
-                        ),
-                      );
-                      setNode(replacement);
-                      setPendingType(null);
-                      setInvalidFields({});
-                      setExpandedChoice(0);
-                      setError("");
-                    } catch (error) {
-                      setError(
-                        error instanceof Error
-                          ? error.message
-                          : "Check this step's choices, variables and routes before applying.",
-                      );
-                    }
-                  }}
-                >
-                  {t("Change node type")}
-                </Button>
-                <Button
-                  type="button"
-                  className="secondary"
-                  onClick={() => {
-                    setPendingType(null);
-                    setError("");
-                  }}
-                >
-                  {t("Keep current type")}
-                </Button>
-              </div>
             )}
             <Label>
               {t("Step name")}
@@ -577,6 +699,9 @@ export default function CanvasStepEditor({
                           variables={definition.variables}
                           assignments={choice.assign ?? {}}
                           sources={choice.assign_from ?? {}}
+                          onDirty={(dirty) =>
+                            setStaged(`choice-variable-${index}`, dirty)
+                          }
                           onChange={(assignments) => {
                             const choices = cloneJson(node.choices);
                             choices[index]!.assign = assignments;
@@ -900,6 +1025,7 @@ export default function CanvasStepEditor({
                   definition={definition}
                   capabilities={document.capabilities}
                   names={document.canvas.names}
+                  onDirty={(dirty) => setStaged("routing", dirty)}
                   onChange={(routing) => {
                     const updated = cloneJson(node);
                     if (routing) {
@@ -1000,7 +1126,7 @@ export default function CanvasStepEditor({
             type="button"
             className="secondary"
             icon={<X />}
-            onClick={onClose}
+            onClick={requestClose}
           >
             {t("Cancel")}
           </Button>

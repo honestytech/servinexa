@@ -2229,4 +2229,12 @@ export const frenchMessages: Record<string, string> = {
   Commercial: "Commercial",
   "Billing & credits": "Facturation et crédits",
   "{0} steps · no issues": "{0} étapes · aucun problème",
+  "Change node type?": "Changer le type de nœud ?",
+  "Current type": "Type actuel",
+  "New type": "Nouveau type",
+  "Discard unapplied changes?": "Abandonner les modifications non appliquées ?",
+  "This step has edits you have not applied. Closing the editor discards them.":
+    "Cette étape contient des modifications non appliquées. Fermer l’éditeur les abandonne.",
+  "Keep editing": "Continuer la modification",
+  "Discard changes": "Abandonner les modifications",
 };
