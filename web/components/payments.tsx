@@ -1257,8 +1257,11 @@ function PaymentSession({
   );
 
   const panel = (
-    <section className={styles.panel} aria-labelledby={`${id}-heading`}>
-      <header className={styles.header}>
+    <section
+      className={mergeClasses(styles.panel, "payment-test-panel")}
+      aria-labelledby={`${id}-heading`}
+    >
+      <header className={mergeClasses(styles.header, "payment-test-header")}>
         <h3 id={`${id}-heading`} tabIndex={-1}>
           {text("Test a payment", "Tester un paiement")}
         </h3>
