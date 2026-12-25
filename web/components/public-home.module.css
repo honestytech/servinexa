@@ -87,7 +87,6 @@
   z-index: 20;
   border-bottom: 1px solid var(--colorNeutralStroke2);
   background: var(--colorNeutralBackground1);
-  box-shadow: var(--shadow2);
 }
 
 .headerInner {
@@ -95,11 +94,17 @@
   display: flex;
   align-items: center;
   gap: 1rem;
-  padding-block: 0.875rem;
+  padding-block: 0.375rem;
 }
 
 .headerInner > :global(.brand) {
   flex-shrink: 0;
+}
+
+/* Approved canvas: a compact logo with the navigation beside it. */
+.headerInner > :global(.brand) img {
+  width: 132px;
+  height: auto;
 }
 
 .menuPanel {
@@ -122,7 +127,7 @@
 }
 
 .navigation {
-  margin-inline: auto;
+  margin-inline: 0.5rem auto;
   flex-wrap: wrap;
   gap: 0.25rem;
 }
