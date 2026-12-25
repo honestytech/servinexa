@@ -511,14 +511,21 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .getByRole("button", { name: l("Menu Studio"), exact: true })
     .click();
   await page
-    .getByRole("textbox", { name: l("Draft title"), exact: true })
+    .getByRole("button", { name: l("Save draft"), exact: true })
+    .click();
+  const saveDialog = page.getByRole("dialog", {
+    name: l("Save menu draft"),
+    exact: true,
+  });
+  await saveDialog
+    .getByRole("textbox", { name: l("Draft name"), exact: true })
     .fill("No-code endpoint contract and compact menu");
   const persisted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       response.url().endsWith(`/studio/apps/${app.id}/drafts`),
   );
-  await page
+  await saveDialog
     .getByRole("button", { name: l("Save draft"), exact: true })
     .click();
   const persistedDraft = await persisted;

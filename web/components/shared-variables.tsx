@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Braces, Check, Copy, Plus, Trash2, Workflow } from "lucide-react";
 import {
   canonicalJson,
@@ -470,12 +470,15 @@ export function ChoiceVariables({
   sources = {},
   onSourcesChange,
   onChange,
+  onDirty,
 }: {
   variables: Record<string, VariableDefinition>;
   assignments: Record<string, Scalar>;
   sources?: Record<string, string>;
   onSourcesChange?: (value: Record<string, string>) => void;
   onChange: (value: Record<string, Scalar>) => void;
+  /** Reports whether a typed Value has not been set yet. */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const { t } = useLocale();
   const scalarNames = Object.keys(variables).filter(
@@ -495,11 +498,22 @@ export function ChoiceVariables({
   const selectedSource = available.includes(copySource)
     ? copySource
     : available[0];
+  // Depend on content, not object identity: parents rebuild these objects
+  // on every render, which would otherwise wipe a typed Value.
+  const usable = Boolean(variables[name]) && variables[name]!.type !== "array";
+  const firstName = scalarNames[0] ?? "";
+  const baseline = text(assignments[name] ?? variables[name]?.default);
   useEffect(() => {
-    if (!variables[name] || variables[name]!.type === "array")
-      setName(scalarNames[0] ?? "");
-    setValue(text(assignments[name] ?? variables[name]?.default));
-  }, [assignments, variables, name]);
+    if (!usable) setName(firstName);
+    setValue(baseline);
+  }, [usable, firstName, baseline, name]);
+  const staged = Boolean(variables[name]) && value !== baseline;
+  const reportDirty = useRef(onDirty);
+  reportDirty.current = onDirty;
+  useEffect(() => {
+    reportDirty.current?.(staged);
+  }, [staged]);
+  useEffect(() => () => reportDirty.current?.(false), []);
   return (
     <details className="choice-variable-bindings">
       <summary>{t("Set variables on selection")}</summary>

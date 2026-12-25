@@ -372,3 +372,51 @@
   padding-inline: 0.25rem;
   border-inline: 1px solid var(--border);
 }
+
+/* Step editor title (approved canvas, Ed* boards): type chip, then
+   "Edit step · <step id>". */
+.canvas-step-editor h3.canvas-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.canvas-step-editor .canvas-step-title > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-step-editor .step-type-chip {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #efedfb;
+  color: #5142b9;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.canvas-step-editor .step-type-chip--end {
+  background: #f3f4f6;
+  color: #374151;
+}
+.canvas-step-editor .step-type-chip--action {
+  background: #e0f2fe;
+  color: #075985;
+}
+.canvas-step-editor .step-type-chip--decision {
+  background: #fef3c7;
+  color: #92400e;
+}
+.canvas-step-editor .canvas-step-id {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+@media (forced-colors: active) {
+  .canvas-step-editor .step-type-chip {
+    border: 1px solid CanvasText;
+  }
+}

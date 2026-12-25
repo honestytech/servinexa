@@ -177,6 +177,33 @@
   color: #374151;
 }
 
+/* Publish: a summary of what is being published (approved canvas). */
+.console-dialog .publish-summary {
+  display: grid;
+  gap: 0;
+  margin-block: 0;
+}
+.console-dialog .publish-summary > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 38%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+  border: 0;
+}
+.console-dialog .publish-summary dt {
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+}
+.console-dialog .publish-summary dd {
+  margin: 0;
+  color: #111827;
+  font-size: 0.8125rem;
+  text-align: start;
+}
+.console-dialog .publish-summary .publish-checks {
+  color: #047857;
+}
 /* Promote (approved canvas, DlgPromote): "Sandbox vN → Production draft". */
 .console-dialog .promote-path {
   display: flex;
