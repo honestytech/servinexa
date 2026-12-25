@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import {
   canonicalJson,
@@ -20,12 +20,15 @@ export default function ApiRouting({
   capabilities,
   names,
   onChange,
+  onDirty,
 }: {
   node: ActionNode;
   definition: ExperienceDefinition;
   capabilities: string;
   names: Record<string, string>;
   onChange: (routing: ActionNode["routing"]) => void;
+  /** Reports whether the selections differ from the applied routing. */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const { t } = useLocale();
   const raw = parseJson(capabilities);
@@ -52,6 +55,14 @@ export default function ApiRouting({
     setOutput(routing?.output ?? "");
     setTargets(routing?.targets ?? {});
   }, [saved]);
+  const staged =
+    canonicalJson(output ? { output, targets } : null, false) !== saved;
+  const reportDirty = useRef(onDirty);
+  reportDirty.current = onDirty;
+  useEffect(() => {
+    reportDirty.current?.(staged);
+  }, [staged]);
+  useEffect(() => () => reportDirty.current?.(false), []);
   const schema = cap?.outputs.properties[output];
   const values =
     schema?.type === "string"

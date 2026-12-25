@@ -1,0 +1,329 @@
+/*
+ * Workspace cards as console panels (approved canvas: Billing & usage, App
+ * settings and the other workspace pages): a 40 px title bar with a 13 px
+ * heading, a 12 px inset body with 13 px text, and console-sized controls
+ * (32 px with a mouse, 44 px and 16 px text on touch). Overview keeps its
+ * own layout; record panels (console-records.css) refine tables further.
+ * The Admin console's cards (.operator-page) use the same panels.
+ */
+:is(.app-shell, .operator-page) main :not(.console-overview) > .card,
+:is(.app-shell, .operator-page) main .app-settings-grid > .card {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  box-shadow: none;
+}
+.fui-FluentProvider
+  :is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > * {
+  margin: 0 12px;
+}
+
+/* Title bar: an explicit .card-heading, a heading that opens the card, or
+   an opening header wrapper (a <header> or a class naming a heading or
+   header, including module-scoped ones). */
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > :is(
+    .card-heading,
+    h2:first-child,
+    h3:first-child,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  ) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0 0 2px;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--cx-border);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > :is(
+    .card-heading,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  )
+  :is(h2, h3) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > :is(
+    .card-heading,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  )
+  svg {
+  width: 14px;
+  height: 14px;
+  color: var(--cx-muted);
+}
+
+/* Body text. */
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > p,
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > form
+  p,
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > p {
+  color: var(--cx-muted);
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  .fui-Label {
+  color: #374151;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+:is(.app-shell, .operator-page) main :not(.console-overview) > .card fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  .fui-MessageBar {
+  font-size: 0.8125rem;
+}
+
+/* Key/value lists as ruled rows. */
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"]) {
+  display: grid;
+  gap: 0;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"])
+  > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--cx-border-soft);
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"])
+  > div
+  > dt {
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"])
+  > div
+  > dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+/* Studio only (Admin keeps 44 px, DESIGN.md). Compact controls with a
+   mouse (touch keeps 44 px): 2rem, so they grow
+   with enlarged text. Fields keep 16 px text everywhere for readability
+   (a11y text-spacing check). */
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    .app-shell
+    main
+    :not(.console-overview)
+    > .card
+    :is(.fui-Input, .fui-Select) {
+    min-height: 2rem;
+    height: auto;
+  }
+  .fui-FluentProvider
+    .app-shell
+    main
+    :not(.console-overview)
+    > .card
+    :is(.fui-Input input, .fui-Select__select) {
+    min-height: 2rem;
+    height: auto;
+    padding-block: 0;
+  }
+  .fui-FluentProvider
+    .app-shell
+    main
+    :not(.console-overview)
+    > .card
+    .fui-Button:not(.fui-Tab) {
+    min-height: 2rem;
+    height: auto;
+    font-size: 0.8125rem;
+  }
+}
+
+/* Danger zone: red title bar. */
+:is(.app-shell, .operator-page) main .card.danger-card {
+  border-color: #fecaca;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card.danger-card
+  > .fui-Card
+  > :first-child {
+  border-bottom-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+/* App settings: identity (two thirds) beside availability, the danger zone
+   across the full width underneath. */
+:is(.app-shell, .operator-page) main .app-settings-grid {
+  gap: 12px;
+}
+/* Measured on the workspace container, so enlarged text or a narrow
+   workspace still stacks the cards (container-layout.css). */
+@container workspace (min-width: 60rem) {
+  :is(.app-shell, .operator-page) main .app-settings-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+:is(.app-shell, .operator-page) main .app-settings-grid > .danger-card {
+  grid-column: 1 / -1;
+}
+
+/* Billing & usage: offers and billing side by side, usage underneath. */
+:is(.app-shell, .operator-page) main .billing-stack {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+@container workspace (min-width: 60rem) {
+  :is(.app-shell, .operator-page) main .billing-stack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :is(.app-shell, .operator-page) main .billing-stack > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Record cards (tables, empty states) keep the flush layout from
+   console-records.css: no body gap or side inset. */
+.fui-FluentProvider
+  :is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card:has(.fui-Table, .empty-state)
+  > .fui-Card {
+  gap: 0;
+  padding-bottom: 0;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card:has(.fui-Table, .empty-state)
+  > .fui-Card
+  > * {
+  margin: 0;
+}
+:is(.app-shell, .operator-page)
+  main
+  :not(.console-overview)
+  > .card:has(.fui-Table, .empty-state)
+  > .fui-Card
+  > .fui-MessageBar {
+  margin: 8px 12px 0;
+}
+
+/* Buttons sit at the control height; long labels may still wrap. */
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    :is(.app-shell, .operator-page)
+    main
+    :not(.console-overview)
+    > .card
+    .fui-Button:not(.fui-Tab, .action-button--icon) {
+    padding-block: 0;
+  }
+}
