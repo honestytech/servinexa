@@ -120,7 +120,12 @@ export default function ApplicationOffboarding({
     }
   }
   return (
-    <Card as="section" role="region" className="card" aria-label={copy.title}>
+    <Card
+      as="section"
+      role="region"
+      className="card danger-card"
+      aria-label={copy.title}
+    >
       <h2>{copy.title}</h2>
       <MessageBar className="alert warning">{copy.warning}</MessageBar>
       <p>{copy.retained}</p>
