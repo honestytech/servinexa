@@ -364,3 +364,35 @@
   gap: 12px;
   margin: 25px 0;
 }
+/* Apps could not load (approved canvas): the empty-state panel in red. */
+.catalogue-shell .catalogue-empty.catalogue-error {
+  border: 1px solid #fecaca;
+}
+.catalogue-shell .catalogue-error .empty-app-icon {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.catalogue-error .fui-Button {
+  margin-inline: auto;
+}
+/* Loading (approved canvas): static placeholder rows under the status. */
+.catalogue-skeleton > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 3fr);
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--cx-border-soft, #f1f2f4);
+}
+.catalogue-skeleton span {
+  height: 10px;
+  border-radius: 4px;
+  background: #eceef2;
+}
+.catalogue-skeleton span:last-child {
+  width: 70%;
+}
+@media (forced-colors: active) {
+  .catalogue-skeleton {
+    display: none;
+  }
+}

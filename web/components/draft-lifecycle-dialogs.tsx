@@ -1,28 +1,42 @@
 "use client";
 
-import { LoaderCircle, Rocket, Save, Trash2, X } from "lucide-react";
+import { LoaderCircle, RefreshCw, Rocket, Save, Trash2, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import type { Draft } from "../lib/menu";
+import type { ApplicationEnvironment } from "@servinexa/contracts";
+import { EnvironmentBadge } from "./application-environment";
 import { Button, Input, Label, Modal } from "./ui";
 
 export function PublishDialog({
   canonical = false,
   version,
+  appName,
+  environment,
+  steps,
   draft,
   busy,
   error,
+  conflict = false,
+  onReload,
   onClose,
   onConfirm,
 }: {
   canonical?: boolean;
   version: number;
+  /** Optional summary rows (approved canvas): app, environment and step count. */
+  appName?: string;
+  environment?: ApplicationEnvironment;
+  steps?: number;
   draft: Draft | null;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
   error: string;
+  /** The base version is no longer current: offer Reload live menu. */
+  conflict?: boolean;
+  onReload?: () => void;
 }) {
-  const { t: ui } = useLocale();
+  const { t: ui, number: uiNumber } = useLocale();
   return (
     <Modal
       busy={busy}
@@ -43,6 +57,38 @@ export function PublishDialog({
         )}
         <strong>{version}</strong> {ui(" to still be current.")}
       </p>
+      {appName && (
+        <dl className="details-list publish-summary">
+          <div>
+            <dt>{ui("App")}</dt>
+            <dd>{appName}</dd>
+          </div>
+          {environment && (
+            <div>
+              <dt>{ui("Environment")}</dt>
+              <dd>
+                <EnvironmentBadge environment={environment} />
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>{ui("Base version")}</dt>
+            <dd>
+              <code>
+                v{version} → v{version + 1}
+              </code>
+            </dd>
+          </div>
+          {steps !== undefined && (
+            <div>
+              <dt>{ui("Checks")}</dt>
+              <dd className="publish-checks">
+                {ui("{0} steps · no issues", { 0: uiNumber(steps) })}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
       {draft && (
         <p>
           {ui("Saved draft: ")}
@@ -69,14 +115,25 @@ export function PublishDialog({
         >
           {ui("Cancel")}
         </Button>
-        <Button className="primary" disabled={busy} onClick={onConfirm}>
-          {busy ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            <Rocket size={16} />
-          )}{" "}
-          {ui(" Confirm publication")}
-        </Button>
+        {conflict && onReload ? (
+          <Button
+            className="primary"
+            icon={<RefreshCw />}
+            disabled={busy}
+            onClick={onReload}
+          >
+            {ui("Reload live menu")}
+          </Button>
+        ) : (
+          <Button className="primary" disabled={busy} onClick={onConfirm}>
+            {busy ? (
+              <LoaderCircle className="spin" size={16} />
+            ) : (
+              <Rocket size={16} />
+            )}{" "}
+            {ui(" Confirm publication")}
+          </Button>
+        )}
       </div>
     </Modal>
   );
@@ -119,8 +176,11 @@ export function SaveDraftDialog({
         {ui("Draft name")}
         <Input
           value={title}
-          maxLength={120}
-          onChange={(event) => onTitleChange(event.target.value)}
+          placeholder={ui("Name your draft")}
+          onChange={(event) =>
+            // The draft API accepts 200 characters (code points, not UTF-16).
+            onTitleChange(Array.from(event.target.value).slice(0, 200).join(""))
+          }
         />
       </Label>
       {error && (

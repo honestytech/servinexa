@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Smartphone,
+  TriangleAlert,
   X,
   ShieldCheck,
 } from "lucide-react";
@@ -506,6 +507,10 @@ export default function AppCatalogue({
   });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  // A retry started from the error panel keeps that panel (and its focused
+  // button) mounted until the request settles.
+  const [retrying, setRetrying] = useState(false);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const setNotice = useNotification();
   const generation = useRef(0);
@@ -530,6 +535,17 @@ export default function AppCatalogue({
       if (current === generation.current) setLoading(false);
     }
   }
+  useEffect(() => {
+    if (!retrying || loading) return;
+    setRetrying(false);
+    // Recovered: the panel is gone, so move focus to what replaced it. A
+    // repeated failure keeps the same panel and button focused.
+    // Only when focus went down with the removed button: if the user has
+    // moved on (for example into Search apps), leave their focus alone.
+    const active = window.document.activeElement;
+    if (!loadError && (!active || active === window.document.body))
+      resultHeading.current?.focus({ preventScroll: true });
+  }, [retrying, loading, loadError]);
   useEffect(() => {
     const current = ++generation.current;
     void load(current);
@@ -559,47 +575,17 @@ export default function AppCatalogue({
   });
   return (
     <div className="app-shell catalogue-shell">
-      <header className="topbar workspace-header catalogue-topbar">
-        <div className="workspace-header-content">
-          <div className="catalogue-brand">
-            <ServinexaMark size={24} />
-            <ServinexaWordmark />
-          </div>
-          <section className="selected-app-bar" aria-label={ui("Workspace")}>
-            <span className="workspace-crumb-separator" aria-hidden="true">
-              /
-            </span>
-            <span className="workspace-crumb" title={identity.customer.name}>
-              {identity.customer.name}
-            </span>
-            <span className="workspace-crumb-separator" aria-hidden="true">
-              /
-            </span>
-            <span className="catalogue-crumb-current">{ui("My apps")}</span>
-            {canonical && (
-              <div
-                className={`workspace-environment workspace-environment--${environment}`}
-              >
-                <EnvironmentSelect
-                  value={environment}
-                  disabled={busy}
-                  onChange={(value) => onEnvironment?.(value)}
-                />
-              </div>
-            )}
-          </section>
-          <div className="topbar-right">
-            <AccountMenu
-              workspace={identity.customer.name}
-              role={role}
-              signOutDisabled={busy}
-              onSignOut={onLogout}
-            >
-              {accountControl}
-            </AccountMenu>
-          </div>
-        </div>
-      </header>
+      <CatalogueTopbar
+        identity={identity}
+        current={ui("My apps")}
+        role={role}
+        canonical={canonical}
+        environment={environment}
+        onEnvironment={onEnvironment}
+        busy={busy}
+        onLogout={onLogout}
+        accountControl={accountControl}
+      />
       <main id="main-content" tabIndex={-1} className="catalogue-page">
         <div className="catalogue-content">
           <div className="catalogue-hero">
@@ -729,20 +715,44 @@ export default function AppCatalogue({
               {ui(error)}
             </MessageBar>
           )}
-          {loadError && (
+          {loadError && apps !== null && (
             <MessageBar className="alert error" role="alert">
               {ui("Apps could not load. ")}
               {ui(loadError)}
-              {apps !== null &&
-                ui(" Any visible cards are from the last successful response.")}
+              {ui(" Any visible cards are from the last successful response.")}
             </MessageBar>
           )}
-          {!loading && !loadError && visibleApps?.length === 0 ? (
+          {(loadError || retrying) && apps === null ? (
+            <div className="catalogue-empty catalogue-error" role="alert">
+              <span className="empty-app-icon">
+                <TriangleAlert size={24} />
+              </span>
+              <h2>{ui("Apps could not load.")}</h2>
+              <p>
+                {loadError && <>{ui(loadError)} </>}
+                {ui("Your apps and menus are safe. Try again in a moment.")}
+              </p>
+              <Button
+                className="primary"
+                icon={<RefreshCw />}
+                aria-disabled={loading || undefined}
+                onClick={() => {
+                  if (loading) return;
+                  setRetrying(true);
+                  void load(++generation.current);
+                }}
+              >
+                {loading ? ui("Trying again…") : ui("Try again")}
+              </Button>
+            </div>
+          ) : !loading && !loadError && visibleApps?.length === 0 ? (
             <div className="catalogue-empty">
               <span className="empty-app-icon">
                 <Layers size={28} />
               </span>
-              <h2>{ui("No apps yet")}</h2>
+              <h2 ref={resultHeading} tabIndex={-1}>
+                {ui("No apps yet")}
+              </h2>
               <p>
                 {production
                   ? ui(
@@ -770,7 +780,9 @@ export default function AppCatalogue({
               aria-label={ui("My app catalogue")}
             >
               <div className="catalogue-table-heading">
-                <h2>{ui("Apps")}</h2>
+                <h2 ref={resultHeading} tabIndex={-1}>
+                  {ui("Apps")}
+                </h2>
                 <span>
                   {loading ? (
                     <span role="status">
@@ -784,6 +796,17 @@ export default function AppCatalogue({
                   ) : null}
                 </span>
               </div>
+              {loading && !visibleApps?.length && (
+                <div className="catalogue-skeleton" aria-hidden="true">
+                  {[0, 1, 2, 3].map((row) => (
+                    <div key={row}>
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  ))}
+                </div>
+              )}
               {!!listedApps?.length && (
                 <div className="catalogue-table-scroll">
                   <table>
@@ -906,5 +929,74 @@ export default function AppCatalogue({
         />
       )}
     </div>
+  );
+}
+
+/** The console top bar of the pages outside an app: My apps and Production
+ * access. Brand, workspace / page crumbs, environment and account menu. */
+export function CatalogueTopbar({
+  identity,
+  current,
+  role,
+  canonical,
+  environment,
+  onEnvironment,
+  busy,
+  onLogout,
+  accountControl,
+}: {
+  identity: Identity;
+  current: string;
+  role: string;
+  canonical?: boolean;
+  environment?: ApplicationEnvironment;
+  onEnvironment?: (environment: ApplicationEnvironment) => void;
+  busy: boolean;
+  onLogout: () => void;
+  accountControl?: React.ReactNode;
+}) {
+  const { t: ui } = useLocale();
+  return (
+    <header className="topbar workspace-header catalogue-topbar">
+      <div className="workspace-header-content">
+        <div className="catalogue-brand">
+          <ServinexaMark size={24} />
+          <ServinexaWordmark />
+        </div>
+        <section className="selected-app-bar" aria-label={ui("Workspace")}>
+          <span className="workspace-crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <span className="workspace-crumb" title={identity.customer.name}>
+            {identity.customer.name}
+          </span>
+          <span className="workspace-crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <span className="catalogue-crumb-current">{current}</span>
+          {canonical && environment && (
+            <div
+              className={`workspace-environment workspace-environment--${environment}`}
+            >
+              <EnvironmentSelect
+                value={environment}
+                disabled={busy}
+                onChange={(value) => onEnvironment?.(value)}
+              />
+            </div>
+          )}
+        </section>
+        <div className="topbar-right">
+          <AccountMenu
+            workspace={identity.customer.name}
+            role={role}
+            signOutDisabled={busy}
+            onSignOut={onLogout}
+          >
+            {accountControl}
+          </AccountMenu>
+        </div>
+      </div>
+    </header>
   );
 }
