@@ -308,7 +308,7 @@ export default function AiAssistant({
               <h2>{ui("Proposal")}</h2>
             </div>
             <div className="empty-state">
-              <strong>{ui("No proposal yet")}</strong>
+              <strong>{ui("No proposal pending")}</strong>
               <p>
                 {ui(
                   "Describe a change to see the exact before-and-after values here. Nothing is applied until you review it.",
