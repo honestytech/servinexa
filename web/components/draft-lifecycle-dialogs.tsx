@@ -119,8 +119,11 @@ export function SaveDraftDialog({
         {ui("Draft name")}
         <Input
           value={title}
-          maxLength={120}
-          onChange={(event) => onTitleChange(event.target.value)}
+          placeholder={ui("Name your draft")}
+          onChange={(event) =>
+            // The draft API accepts 200 characters (code points, not UTF-16).
+            onTitleChange(Array.from(event.target.value).slice(0, 200).join(""))
+          }
         />
       </Label>
       {error && (

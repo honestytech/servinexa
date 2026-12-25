@@ -18,6 +18,7 @@ import LanguageSwitcher from "../components/language-switcher";
 import { readPublicUiFixture as readFileSync } from "../../tests/fixtures/ui-source";
 import { canonicalJson, digest, parseCapability, parseJson, type ConnectIntegration, type ExperienceDocument, type ManagedConnectionView } from "@servinexa/contracts";
 import { ControlWorkspace } from "../lib/control-workspace";
+import { draftTitle, openSaveDraft } from "./draft-title";
 
 vi.mock("../components/menu-graph", () => ({
   default: ({ menu }: { menu: MenuConfig }) => <div aria-label="Test graph fixture">{Object.keys(menu.nodes).join(", ")}</div>,
@@ -392,7 +393,7 @@ describe("authenticated dashboard workflows", () => {
     render(<Dashboard />);
     await signIn();
     navigate("Menu Studio");
-    const toolbar = within(screen.getByLabelText("Draft title").closest(".studio-toolbar")!);
+    const toolbar = within(document.querySelector<HTMLElement>(".studio-toolbar")!);
     const inspector = screen.getByRole("region", { name: "Menu inspector" });
     const banner = within(screen.getByRole("banner"));
     fireEvent.change(within(inspector).getByLabelText("Title"), { target: { value: "Cancel — exact customer menu" } });
@@ -513,12 +514,12 @@ describe("authenticated dashboard workflows", () => {
     const fetchMock = mockBackend();
     render(<Dashboard />); await signIn(); navigate("Menu Studio");
     const title = screen.getByLabelText("Title");
-    const draftTitle = screen.getByLabelText("Draft title");
-    const toolbar = within(draftTitle.closest(".studio-toolbar")!);
+    const toolbar = within(document.querySelector<HTMLElement>(".studio-toolbar")!);
     fireEvent.change(title, { target: { value: "Customer text  \nkept exactly" } });
-    fireEvent.change(draftTitle, { target: { value: "Edited fixture" } });
+    const saveDialog = openSaveDraft();
+    fireEvent.change(saveDialog.getByLabelText("Draft name"), { target: { value: "Edited fixture" } });
     expect(mutations(fetchMock)).toHaveLength(0);
-    fireEvent.click(toolbar.getByLabelText("Save draft", { selector: "button" }));
+    fireEvent.click(saveDialog.getByLabelText("Save draft", { selector: "button" }));
     await screen.findByText("Draft saved. Nothing has been published.");
     const saveCall = mutations(fetchMock)[0];
     expect(JSON.parse(saveCall[1].body as string)).toMatchObject({ version: 7, menu: { nodes: { entry: { title: "Customer text  \nkept exactly" } } } });
@@ -538,7 +539,7 @@ describe("authenticated dashboard workflows", () => {
     render(<Dashboard />); await signIn(); navigate("Versions / Audit");
     fireEvent.click(screen.getByLabelText("Restore into draft: version 6", { selector: "button" }));
     await screen.findByText(/Version 6 restored into your local draft against current version 7/);
-    expect(screen.getByLabelText("Draft title")).toHaveValue("Restored version 6");
+    expect(draftTitle()).toBe("Restored version 6");
     expect(mutations(fetchMock)).toHaveLength(0);
   });
   it.each(["load", "restore"])("keeps history and working edits when %s is cancelled", async kind => {
@@ -569,7 +570,7 @@ describe("authenticated dashboard workflows", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Delete draft", { selector: "button" }));
     await screen.findByText("Saved draft deleted. Your working configuration and published menu are unchanged.");
     expect(screen.getByLabelText("Title")).toHaveValue(title);
-    expect(screen.getByLabelText("Draft title")).toHaveValue("Fixture saved draft");
+    expect(draftTitle()).toBe("Fixture saved draft");
     expect(screen.getByLabelText("Select saved draft")).toHaveValue("");
     expect(draftControls.getByLabelText("Delete draft", { selector: "button" })).toBeDisabled();
     expect(mutations(fetchMock).map(([, init]) => init.method)).toEqual(["DELETE"]);

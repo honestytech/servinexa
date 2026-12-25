@@ -1842,3 +1842,57 @@
   flex-basis: 100%;
   margin: 0;
 }
+
+/* ---------- Phone: brand mark in the header, section bar below ----------
+   Approved canvas (phone): logo · app + environment · account in the top
+   bar; the navigation button moves to a section bar under the availability
+   strip, next to the current page name. Only one "Open navigation" button
+   is ever rendered visibly. */
+.phone-brand-mark,
+.phone-section-bar {
+  display: none;
+}
+@media (max-width: 600px) {
+  .app-shell
+    .workspace-header-content
+    > .action-tooltip-target:has(> .mobile-menu) {
+    display: none;
+  }
+  .app-shell .workspace-header .phone-brand-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding-inline: 2px 4px;
+  }
+  .app-shell .phone-section-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding-inline: 4px 12px;
+    border-bottom: 1px solid var(--cx-border);
+    background: var(--cx-surface);
+  }
+  .app-shell .phone-section-bar .action-tooltip-target:has(> .mobile-menu) {
+    display: inline-flex;
+    flex: none;
+  }
+  .fui-FluentProvider .app-shell .phone-section-bar .mobile-menu {
+    display: inline-flex;
+    margin: 0;
+  }
+  .app-shell .phone-section-name {
+    overflow: hidden;
+    color: var(--cx-ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+/* Narrowest phones: the app name needs the room more than the logo. */
+@media (max-width: 359px) {
+  .app-shell .workspace-header .phone-brand-mark {
+    display: none;
+  }
+}
