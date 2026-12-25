@@ -2219,4 +2219,5 @@ export const frenchMessages: Record<string, string> = {
   Updated: "Mise à jour",
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
+  "Drop a Studio file here": "Déposez un fichier Studio ici",
 };

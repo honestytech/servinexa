@@ -30,6 +30,52 @@
   display: grid;
   gap: var(--space-4);
 }
+/* Import drop zone (approved canvas, DlgImport). */
+.studio-drop-zone {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 16px;
+  border: 1px dashed #c7c2f0;
+  border-radius: 8px;
+  background: #f7f6fe;
+  text-align: center;
+}
+.studio-drop-zone.dragging {
+  border-style: solid;
+  border-color: var(--colorBrandStroke1, #4f46e5);
+  background: #eeedfd;
+}
+.studio-drop-zone p {
+  margin: 0;
+}
+.studio-drop-title {
+  color: #111827;
+  font-weight: 600;
+}
+.studio-drop-or {
+  color: #6b7280;
+}
+.studio-drop-zone .file-upload {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.studio-drop-zone .file-upload > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .studio-drop-zone,
+  .studio-drop-zone.dragging {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+}
 .studio-file-actions {
   display: flex;
   grid-column: 1 / -1;
