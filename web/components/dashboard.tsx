@@ -1572,7 +1572,8 @@ export default function Dashboard({
         api={api}
         canonical={canonical}
         identity={identity}
-        topbar={
+        shellError={error}
+        topbar={(page) => (
           <CatalogueTopbar
             identity={identity}
             current={ui(
@@ -1582,11 +1583,13 @@ export default function Dashboard({
             canonical={canonical}
             environment={environment}
             onEnvironment={switchEnvironment}
-            busy={!!busy}
-            onLogout={logout}
+            busy={!!busy || page.busy}
+            onLogout={() => {
+              if (!page.busy && page.confirmLeave()) void logout();
+            }}
             accountControl={accountControl}
           />
-        }
+        )}
         onBack={() => {
           setOnboardingOpen(false);
           void api

@@ -27,7 +27,6 @@ import {
 } from "lucide-react";
 import { errorMessage, type DocumentApi } from "../lib/api";
 import {
-  dateLabel,
   profileFields,
   type BusinessProfile,
   type VerificationCase,
@@ -44,14 +43,21 @@ export default function CustomerOnboarding({
   onBack,
   canonical = false,
   topbar,
+  shellError = "",
 }: {
   api: DocumentApi;
   identity: Identity;
   onBack: () => void;
   canonical?: boolean;
   /** Console top bar (approved canvas): when given, the page sits in the
-   * console shell and the language choice lives in its account menu. */
-  topbar?: React.ReactNode;
+   * console shell and the language choice lives in its account menu. It gets
+   * this page's leave guard so its Sign out cannot drop unsaved edits. */
+  topbar?: (page: {
+    busy: boolean;
+    confirmLeave: () => boolean;
+  }) => React.ReactNode;
+  /** An error raised by the shell itself, such as a failed sign out. */
+  shellError?: string;
 }) {
   const {
     t: ui,
@@ -157,7 +163,7 @@ export default function CustomerOnboarding({
   const shell = (page: React.ReactNode) =>
     topbar ? (
       <div className="app-shell catalogue-shell">
-        {topbar}
+        {topbar({ busy, confirmLeave })}
         {page}
       </div>
     ) : (
@@ -201,7 +207,11 @@ export default function CustomerOnboarding({
               </Button>
             </div>
           </div>
-          {error && <MessageBar intent="error">{ui(error)}</MessageBar>}
+          {(error || shellError) && (
+            <MessageBar intent="error" role="alert">
+              {ui(error || shellError)}
+            </MessageBar>
+          )}
           {!record ? (
             <p>{ui("Loading...")}</p>
           ) : (
@@ -312,9 +322,9 @@ export default function CustomerOnboarding({
             role={identity.role}
           />
         )}
-        {error && (
+        {(error || shellError) && (
           <MessageBar className="alert error" role="alert">
-            {ui(error)}
+            {ui(error || shellError)}
           </MessageBar>
         )}
         {!record && !error && (

@@ -144,6 +144,54 @@ describe("customer verification", () => {
     ).toHaveLength(2);
   });
 
+  it("guards the shell's Sign out with the unsaved-profile prompt and shows shell errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(record), { status: 200 })),
+    );
+    const confirm = vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm", confirm);
+    const logout = vi.fn();
+    const props = {
+      api: new Api("test-invited-user"),
+      identity,
+      onBack: vi.fn(),
+      topbar: (page: { busy: boolean; confirmLeave: () => boolean }) => (
+        <button
+          type="button"
+          disabled={page.busy}
+          onClick={() => {
+            if (page.confirmLeave()) logout();
+          }}
+        >
+          Sign out
+        </button>
+      ),
+    };
+    const view = render(<CustomerOnboarding {...props} />);
+    await screen.findByLabelText("Business name");
+    fireEvent.change(screen.getByLabelText("Business name"), {
+      target: { value: "Edited business" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(confirm).toHaveBeenCalledWith(
+      "Discard unsaved business profile changes?",
+    );
+    expect(logout).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Business name")).toHaveValue(
+      "Edited business",
+    );
+    view.rerender(
+      <CustomerOnboarding
+        {...props}
+        shellError="Sign out could not be confirmed. Retry before closing this page."
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Sign out could not be confirmed. Retry before closing this page.",
+    );
+  });
+
   it("keeps viewers read-only and reports backend rejection without losing profile edits", async () => {
     vi.stubGlobal(
       "fetch",
