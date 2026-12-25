@@ -2022,11 +2022,7 @@ export default function Dashboard({
                     lang={language}
                     className="secondary"
                     disabled={
-                      !editable ||
-                      !!busy ||
-                      (!dirty && !draftTitle.trim()) ||
-                      !!issues.length ||
-                      hasJsonErrors
+                      !editable || !!busy || !!issues.length || hasJsonErrors
                     }
                     onClick={() => {
                       setError("");

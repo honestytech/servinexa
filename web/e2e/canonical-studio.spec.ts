@@ -2323,9 +2323,6 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   await selectedMode.click();
   await assertBasicFlow();
   await expect(canvas.locator(".canonical-failure-edge")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
   if (info.project.name === "mobile") {
     await chooseLanguage(page, "fr");
     const frenchCanvas = page.getByRole("region", {
@@ -2667,9 +2664,6 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
       exact: true,
     }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
   if (info.project.name === "mobile") {
     await select("Load API");
     await chooseLanguage(page, "fr");
@@ -2975,9 +2969,6 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     .locator(".canonical-forward-edge")
     .evaluateAll((edges) => edges.map((edge) => edge.getAttribute("data-id")));
   for (const id of basicIds) expect(deselectedIds).toContain(id);
-  await expect(
-    page.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
   await canvas.getByRole("button", { name: "Fit view", exact: true }).click();
   const menuHeader = canvas.locator(
     '.react-flow__node[data-id="home"] .flow-meta',
@@ -3059,9 +3050,6 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await editor
     .getByRole("button", { name: "Close step editor", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
   await showCanvasTools(page);
   const grouped = canvas.getByRole("button", {
     name: "Group API calls",
@@ -3071,9 +3059,6 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await expect(connector).toHaveCount(0);
   await grouped.click();
   await expect(connector).toHaveCount(1);
-  await expect(
-    page.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
   const arrange = canvas.getByRole("button", {
     name: "Auto-arrange",
     exact: true,
@@ -3520,9 +3505,6 @@ for (const kind of ["legacy", "canonical"] as const) {
     await expect(
       page.getByRole("dialog", { name: "Edit step", exact: true }),
     ).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Save draft", exact: true }),
-    ).toBeDisabled();
     await expect
       .poll(() =>
         nodes.evaluateAll((items) => {
