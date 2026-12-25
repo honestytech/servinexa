@@ -115,7 +115,18 @@ export function useWorkspaceNavigation() {
     return () => {
       document.removeEventListener("keydown", handleKey);
       if (!alreadyLocked) document.body.classList.remove("navigation-open");
+      // The opener can be unmounted while the drawer is open (crossing the
+      // 600 px phone breakpoint swaps the navigation button): fall back to
+      // the navigation button that is rendered now.
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            'button[aria-controls="workspace-navigation"]',
+          ),
+        )
+          .find((button) => button.isConnected)
+          ?.focus();
     };
   }, [isMobile, mobileOpen]);
 
