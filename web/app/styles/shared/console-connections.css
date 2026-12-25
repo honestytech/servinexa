@@ -34,13 +34,18 @@
     .api-workspace-empty
   ) {
   padding: 0;
-  overflow: hidden;
   border: 1px solid var(--cx-border);
   border-radius: 8px;
   background: var(--cx-surface);
 }
 .app-shell main .api-workspace-grid {
   gap: 12px;
+}
+/* Panels do not clip: a request row wider than a narrow editor scrolls
+   inside its field list instead of hiding Required / Remove field. */
+.app-shell main .api-workspace .api-request-fields {
+  max-width: 100%;
+  overflow-x: auto;
 }
 /* Wide screens: list a quarter, editor three quarters. Below 761 px the
    one-column layout from connections.css applies. */
@@ -214,11 +219,11 @@
   font-size: 0.75rem;
   font-weight: 500;
 }
-/* Wide screens: a narrower method column; narrow screens keep the
+/* Wide screens: the method column fits OPTIONS; narrow screens keep the
    two-row phone layout from connections.css. */
 @media (min-width: 1101px) {
   .app-shell main .api-workspace .api-request-address {
-    grid-template-columns: 7rem minmax(0, 1fr) auto auto;
+    grid-template-columns: 8.5rem minmax(0, 1fr) auto auto;
   }
   .app-shell main .api-workspace .api-request-address > .action-tooltip-target {
     margin-inline-start: 6px;
