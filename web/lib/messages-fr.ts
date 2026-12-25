@@ -2220,7 +2220,6 @@ export const frenchMessages: Record<string, string> = {
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
   Proposal: "Proposition",
-  "Nothing applied": "Rien n’est appliqué",
   "No proposal yet": "Aucune proposition pour l’instant",
   "Describe a change to see the exact before-and-after values here. Nothing is applied until you review it.":
     "Décrivez une modification pour voir ici les valeurs exactes avant et après. Rien n’est appliqué avant votre vérification.",

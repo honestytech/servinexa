@@ -2,8 +2,15 @@
    describe / understand on the left, the proposal and how it works on the
    right. */
 .fui-FluentProvider .app-shell main .ai-grid.ai-console {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+/* Two columns when the workspace container is wide enough (so enlarged
+   text or a narrow workspace keeps one column). */
+@container workspace (min-width: 60rem) {
+  .fui-FluentProvider .app-shell main .ai-grid.ai-console {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 .fui-FluentProvider .app-shell main .ai-console > :not(.ai-main, .ai-side) {
   grid-column: 1 / -1;
@@ -133,11 +140,8 @@
   line-height: 1.45;
 }
 
-/* One column below 1100 px; the guide stays a single list. */
+/* The guide stays a single list at every width. */
 @media (max-width: 1100px) {
-  .fui-FluentProvider .app-shell main .ai-grid.ai-console {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .fui-FluentProvider .app-shell main .ai-console .ai-guide {
     display: block;
   }
