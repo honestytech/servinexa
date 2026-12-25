@@ -411,28 +411,29 @@ describe("canonical operator uses the legacy screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Onboard new customer" }));
     fireEvent.change(screen.getByLabelText("Business name"), { target: { value: "Unsaved customer" } });
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
-    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    fireEvent.click(screen.getByRole("button", { name: "Workspaces" }));
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp review" }));
     expect(screen.getByLabelText("Business name")).toHaveValue("Unsaved customer");
     expect(fetcher.mock.calls.some(([url]) => url.endsWith("/operator/whatsapp-review"))).toBe(false);
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp review" }));
     await screen.findByText("Disabled. Protected server configuration and separate operational approval are required.");
     expect(screen.getByText("servinexa")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
-    expect(screen.getByRole("button", { name: "Retour à l’administration" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Espaces de travail" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "English — Switch interface to English" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back to administration" }));
+    expect(screen.getByRole("button", { name: "WhatsApp review" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Workspaces" }));
     expect(screen.getByLabelText("Business name")).toHaveValue("Unsaved customer");
-    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp review" }));
     await screen.findByText("Disabled. Protected server configuration and separate operational approval are required.");
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign out could not be confirmed.");
-    expect(screen.getByRole("button", { name: "Back to administration" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Administration sections" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await screen.findByLabelText("Development operator token");
     expect(signOut).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "Back to administration" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Administration sections" })).not.toBeInTheDocument();
   });
 
   it("signs in and shows both directory tenants when one business profile does not exist", async () => {

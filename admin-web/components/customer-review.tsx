@@ -106,6 +106,7 @@ export default function CustomerReview({
         />
         <BillingUsageView
           key={"billing-" + selected.customer_id}
+          id="operator-billing"
           api={api}
           tenant={selected.customer_id}
         />

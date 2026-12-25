@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "./render";
 import { describe, expect, it, vi } from "vitest";
 import Dashboard from "../components/dashboard";
 import { validateMenu, type Application, type Identity, type MenuConfig } from "../lib/menu";
 import { fixtureMenu } from "./fixtures";
+import { draftTitle, setDraftTitle } from "./draft-title";
 
 vi.mock("../components/menu-graph", () => ({
   default: ({ menu }: { menu: MenuConfig }) => <div aria-label="Test graph fixture">{Object.keys(menu.nodes).join(", ")}</div>,
@@ -105,6 +106,10 @@ describe("customer-owned application workspace", () => {
     fireEvent.change(search, { target: { value: "nothing here" } });
     expect(within(table).getByRole("status")).toHaveTextContent("No app matches “nothing here”.");
     expect(fetchMock.mock.calls.length).toBe(calls);
+    // Refreshing a loaded catalogue under a no-match search shows no placeholders.
+    fireEvent.click(screen.getByLabelText("Refresh apps", { selector: "button" }));
+    expect(document.querySelector(".catalogue-skeleton")).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText("Refresh apps", { selector: "button" })).toBeEnabled());
   });
   it("does not show fabricated apps on empty or failed responses and prevents viewer creation", async () => {
     backend({ role: "viewer", items: [] }); const { unmount } = render(<Dashboard />); await login();
@@ -115,12 +120,89 @@ describe("customer-owned application workspace", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Fixture catalogue down");
     expect(screen.queryByRole("button", { name: "Open workspace for App first" })).not.toBeInTheDocument();
   });
+  it("retries a failed catalogue in place, keeping focus, and shows placeholders only while loading", async () => {
+    const base = backend().getMockImplementation()!;
+    let fail = true;
+    let gated = true;
+    let appsCalls = 0;
+    let release = () => {};
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/apps") && (init.method || "GET") === "GET") {
+        appsCalls++;
+        if (gated) await new Promise<void>((resolve) => { release = resolve; });
+        if (fail) return new Response('{"error":"Fixture catalogue down"}', { status: 500 });
+      }
+      return base(url, init);
+    }));
+    render(<Dashboard />);
+    fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
+    fireEvent.click(screen.getByLabelText("Connect workspace", { selector: "button" }));
+    await screen.findByRole("heading", { name: /^My apps/ });
+    // The first load shows placeholders while it is pending, then the error.
+    await waitFor(() => expect(document.querySelector(".catalogue-skeleton")).not.toBeNull());
+    await act(async () => release());
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.querySelector(".catalogue-skeleton")).toBeNull();
+    gated = false;
+    // A second failure keeps the same panel and focused button.
+    const settled = async (calls: number) => {
+      await waitFor(() => {
+        expect(appsCalls).toBe(calls);
+        expect(retry).toHaveAccessibleName("Try again");
+        expect(retry).not.toHaveAttribute("aria-disabled");
+      });
+    };
+    await settled(1);
+    retry.focus(); fireEvent.click(retry);
+    await settled(2);
+    expect(retry).toBeInTheDocument();
+    expect(retry).toHaveFocus();
+    fail = false;
+    gated = true;
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(appsCalls).toBe(3);
+      expect(retry).toHaveAccessibleName("Trying again…");
+    });
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveFocus();
+    // While retrying the error panel stays; no placeholders replace it.
+    expect(document.querySelector(".catalogue-skeleton")).toBeNull();
+    await act(async () => release());
+    expect(await screen.findByRole("button", { name: "Open workspace for App first" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Try again/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Apps" })).toHaveFocus();
+    expect(document.querySelector(".catalogue-skeleton")).toBeNull();
+  });
+  it("leaves focus where the user moved it when a catalogue retry succeeds", async () => {
+    const base = backend().getMockImplementation()!;
+    let fail = true;
+    let release = () => {};
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/apps") && (init.method || "GET") === "GET") {
+        if (fail) return new Response('{"error":"Fixture catalogue down"}', { status: 500 });
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return base(url, init);
+    }));
+    render(<Dashboard />);
+    fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
+    fireEvent.click(screen.getByLabelText("Connect workspace", { selector: "button" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    fail = false;
+    retry.focus(); fireEvent.click(retry);
+    const search = screen.getByRole("searchbox", { name: "Search apps" });
+    search.focus();
+    await act(async () => release());
+    await screen.findByRole("button", { name: "Open workspace for App first" });
+    expect(search).toHaveFocus();
+  });
   it("confirms unsaved edits before switching and resets app-local draft, simulator and AI state", async () => {
     const fetchMock = backend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     try {
       render(<Dashboard />); await login(); await openApp(); navigate("Menu Studio");
       fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved first-app text" } });
-      fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "First draft" } });
+      setDraftTitle("First draft");
       fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
       const simulator = within(screen.getByRole("dialog", { name: "Simulator" }));
       fireEvent.click(simulator.getByLabelText("Start preview", { selector: "button" }));
@@ -141,7 +223,7 @@ describe("customer-owned application workspace", () => {
       expect(screen.getByText(/Paused app · New real sessions are disabled/)).toBeInTheDocument();
       navigate("Menu Studio");
       expect(screen.getByLabelText("Title")).toHaveValue("Exact entry for second  \n");
-      expect(screen.getByLabelText("Draft title")).toHaveValue("");
+      expect(draftTitle()).toBe("");
       expect(screen.queryByRole("dialog", { name: "Simulator" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
       expect(within(screen.getByRole("dialog", { name: "Simulator" })).getByText("Ready to test")).toBeInTheDocument();

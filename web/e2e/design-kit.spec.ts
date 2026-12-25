@@ -6,9 +6,15 @@ test("Nexus lockups follow the selected theme and preserve readable brand links"
   await page.goto("/");
   const brands = page.getByRole("link", { name: "Servinexa homepage" });
   await expect(brands).toHaveCount(2);
-  for (const brand of await brands.all()) {
+  // The header lockup follows the theme; the footer is dark navy in both
+  // themes (approved canvas), so it always shows the dark-background lockup.
+  const [header, footer] = await brands.all();
+  for (const [brand, src] of [
+    [header!, "/brand/servinexa-logo.svg"],
+    [footer!, "/brand/servinexa-logo-dark.svg"],
+  ] as const) {
     await brand.scrollIntoViewIfNeeded();
-    const logo = brand.locator('img[src="/brand/servinexa-logo.svg"]');
+    const logo = brand.locator(`img[src="${src}"]`);
     await expect(logo).toBeVisible();
     await expect
       .poll(() =>
