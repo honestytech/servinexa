@@ -2252,4 +2252,5 @@ export const frenchMessages: Record<string, string> = {
   Field: "Champ",
   Before: "Avant",
   After: "Après",
+  "Authorize and send": "Autoriser et envoyer",
 };
