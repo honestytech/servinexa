@@ -2243,4 +2243,10 @@ export const frenchMessages: Record<string, string> = {
   "Your apps and menus are safe. Try again in a moment.":
     "Vos applications et vos menus sont intacts. Réessayez dans un instant.",
   "Drop a Studio file here": "Déposez un fichier Studio ici",
+  "Sandbox version {0} to a production draft":
+    "Version Sandbox {0} vers un brouillon de production",
+  "Sandbox v{0}": "Bac à sable v{0}",
+  "Production draft": "Brouillon de production",
+  "What is copied": "Ce qui est copié",
+  to: "vers",
 };
