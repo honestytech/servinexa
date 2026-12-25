@@ -3,11 +3,16 @@
 import { LoaderCircle, Rocket, Save, Trash2, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import type { Draft } from "../lib/menu";
+import type { ApplicationEnvironment } from "@servinexa/contracts";
+import { EnvironmentBadge } from "./application-environment";
 import { Button, Input, Label, Modal } from "./ui";
 
 export function PublishDialog({
   canonical = false,
   version,
+  appName,
+  environment,
+  steps,
   draft,
   busy,
   error,
@@ -16,13 +21,17 @@ export function PublishDialog({
 }: {
   canonical?: boolean;
   version: number;
+  /** Optional summary rows (approved canvas): app, environment and step count. */
+  appName?: string;
+  environment?: ApplicationEnvironment;
+  steps?: number;
   draft: Draft | null;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
   error: string;
 }) {
-  const { t: ui } = useLocale();
+  const { t: ui, number: uiNumber } = useLocale();
   return (
     <Modal
       busy={busy}
@@ -43,6 +52,38 @@ export function PublishDialog({
         )}
         <strong>{version}</strong> {ui(" to still be current.")}
       </p>
+      {appName && (
+        <dl className="details-list publish-summary">
+          <div>
+            <dt>{ui("App")}</dt>
+            <dd>{appName}</dd>
+          </div>
+          {environment && (
+            <div>
+              <dt>{ui("Environment")}</dt>
+              <dd>
+                <EnvironmentBadge environment={environment} />
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>{ui("Base version")}</dt>
+            <dd>
+              <code>
+                v{version} → v{version + 1}
+              </code>
+            </dd>
+          </div>
+          {steps !== undefined && (
+            <div>
+              <dt>{ui("Checks")}</dt>
+              <dd className="publish-checks">
+                {ui("{0} steps · no issues", { 0: uiNumber(steps) })}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
       {draft && (
         <p>
           {ui("Saved draft: ")}

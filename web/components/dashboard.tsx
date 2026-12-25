@@ -3067,6 +3067,17 @@ export default function Dashboard({
         <PublishDialog
           canonical={canonical}
           version={baseVersion}
+          appName={application.name}
+          environment={canonical ? environment : undefined}
+          steps={(() => {
+            try {
+              return experience
+                ? Object.keys(canvasDefinition(experience).nodes).length
+                : undefined;
+            } catch {
+              return undefined;
+            }
+          })()}
           draft={currentDraft && !dirty ? currentDraft : null}
           busy={busy === "publish"}
           error={ui(error)}
