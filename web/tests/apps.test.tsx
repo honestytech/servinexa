@@ -124,9 +124,11 @@ describe("customer-owned application workspace", () => {
     const base = backend().getMockImplementation()!;
     let fail = true;
     let gated = true;
+    let appsCalls = 0;
     let release = () => {};
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
       if (url.endsWith("/apps") && (init.method || "GET") === "GET") {
+        appsCalls++;
         if (gated) await new Promise<void>((resolve) => { release = resolve; });
         if (fail) return new Response('{"error":"Fixture catalogue down"}', { status: 500 });
       }
@@ -143,14 +145,25 @@ describe("customer-owned application workspace", () => {
     expect(document.querySelector(".catalogue-skeleton")).toBeNull();
     gated = false;
     // A second failure keeps the same panel and focused button.
+    const settled = async (calls: number) => {
+      await waitFor(() => {
+        expect(appsCalls).toBe(calls);
+        expect(retry).toHaveAccessibleName("Try again");
+        expect(retry).not.toHaveAttribute("aria-disabled");
+      });
+    };
+    await settled(1);
     retry.focus(); fireEvent.click(retry);
-    await waitFor(() => expect(retry).toHaveAccessibleName("Try again"));
+    await settled(2);
     expect(retry).toBeInTheDocument();
     expect(retry).toHaveFocus();
     fail = false;
     gated = true;
     fireEvent.click(retry);
-    expect(retry).toHaveAccessibleName("Trying again…");
+    await waitFor(() => {
+      expect(appsCalls).toBe(3);
+      expect(retry).toHaveAccessibleName("Trying again…");
+    });
     expect(retry).toHaveAttribute("aria-disabled", "true");
     expect(retry).toHaveFocus();
     // While retrying the error panel stays; no placeholders replace it.
