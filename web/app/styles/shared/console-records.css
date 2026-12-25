@@ -180,3 +180,54 @@
   margin: 0;
   padding: 8px 12px;
 }
+
+/* Pagination on one line: the count on the left; rows per page and the page
+   buttons on the right (approved canvas: Versions / Audit). */
+.app-shell main .card .history-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.app-shell main .card .history-pagination > [role="status"] {
+  order: -1;
+  margin: 0 auto 0 0;
+  font-size: 0.75rem;
+}
+.fui-FluentProvider .app-shell main .card .history-pagination > .fui-Label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .card
+  .history-pagination
+  > .fui-Label
+  .fui-Select {
+  width: auto;
+  min-width: 4.5rem;
+}
+
+/* Versions / Audit: saved drafts across the top; published versions and the
+   audit trail side by side on wide screens (the audit table needs room for
+   its event IDs). */
+/* Each card measures its own width, so history.css's narrow-table rules
+   (history-records container queries) apply to a half-width card too. */
+.app-shell main .versions-stack > .card {
+  container: history-records / inline-size;
+}
+@media (min-width: 1600px) {
+  .app-shell main .versions-stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+  .app-shell main .versions-stack > :first-child {
+    grid-column: 1 / -1;
+  }
+}

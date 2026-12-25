@@ -78,6 +78,7 @@ export default function WorkspaceApproval({
   return (
     <Card
       as="section"
+      id="operator-production"
       className="card"
       aria-label={t("Workspace Production approval")}
     >

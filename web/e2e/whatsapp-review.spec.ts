@@ -92,11 +92,11 @@ for (const language of ["en", "fr"] as const) {
     });
     await page.goto("/admin");
     await page
+      .getByRole("navigation", {
+        name: text("Administration sections", "Sections d’administration"),
+      })
       .getByRole("button", {
-        name: text(
-          "WhatsApp App Review test",
-          "Test WhatsApp pour l’examen Meta",
-        ),
+        name: text("WhatsApp review", "Examen WhatsApp"),
         exact: true,
       })
       .click();

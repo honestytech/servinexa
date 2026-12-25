@@ -17,7 +17,6 @@ import {
   ClipboardCheck,
   ChevronLeft,
   ChevronRight,
-  ArrowLeft,
   Table,
   TableBody,
   TableCell,
@@ -260,40 +259,6 @@ export default function OperatorPortal() {
   }
   const header = (
     <OperatorHeader>
-      {api && (selected || creating || whatsAppReviewOpen) && (
-        <Button
-          icon={<ArrowLeft />}
-          className="secondary"
-          disabled={busy}
-          onClick={() => {
-            if (whatsAppReviewOpen) {
-              setWhatsAppReviewOpen(false);
-              return;
-            }
-            if (!confirmLeave()) return;
-            setSelected(null);
-            setCreating(false);
-            setProfile(emptyProfile);
-            setInvite(null);
-          }}
-        >
-          {ui(
-            whatsAppReviewOpen ? "Back to administration" : "Back to customers",
-          )}
-        </Button>
-      )}
-      {canonical && api instanceof OperatorApi && !whatsAppReviewOpen && (
-        <Button
-          icon={<ClipboardCheck />}
-          className="secondary"
-          disabled={busy}
-          onClick={() => {
-            if (confirmLeave()) setWhatsAppReviewOpen(true);
-          }}
-        >
-          {ui("WhatsApp App Review test")}
-        </Button>
-      )}
       {api && (
         <Button
           icon={<LogOut />}
@@ -307,25 +272,90 @@ export default function OperatorPortal() {
     </OperatorHeader>
   );
 
+  const showWhatsAppReview = canonical && api instanceof OperatorApi;
+  const sections = api && (
+    <nav
+      className="operator-sections"
+      aria-label={ui("Administration sections")}
+    >
+      <button
+        type="button"
+        aria-current={
+          whatsAppReviewOpen
+            ? undefined
+            : selected || creating
+              ? "true"
+              : "page"
+        }
+        disabled={busy}
+        onClick={() => {
+          // From WhatsApp review, return to the workspace area as it was.
+          if (whatsAppReviewOpen) {
+            setWhatsAppReviewOpen(false);
+            return;
+          }
+          if ((!selected && !creating) || !confirmLeave()) return;
+          setSelected(null);
+          setCreating(false);
+          setProfile(emptyProfile);
+          setInvite(null);
+        }}
+      >
+        {ui("Workspaces")}
+      </button>
+      {selected && canonical && !whatsAppReviewOpen && (
+        <ul aria-label={selected.profile.name}>
+          <li>
+            <a href="#operator-production">{ui("Production")}</a>
+          </li>
+          <li>
+            <a href="#operator-commercial">{ui("Commercial")}</a>
+          </li>
+          <li>
+            <a href="#operator-billing">{ui("Billing & credits")}</a>
+          </li>
+        </ul>
+      )}
+      {showWhatsAppReview && (
+        <button
+          type="button"
+          aria-current={whatsAppReviewOpen ? "page" : undefined}
+          disabled={busy}
+          onClick={() => {
+            if (!whatsAppReviewOpen && confirmLeave())
+              setWhatsAppReviewOpen(true);
+          }}
+        >
+          {ui("WhatsApp review")}
+        </button>
+      )}
+    </nav>
+  );
+
   if (api && whatsAppReviewOpen)
     return (
-      <div className="operator-page">
+      <div className="operator-page operator-console">
         {header}
-        <main id="main-content" className="operator-content" tabIndex={-1}>
-          {busy && <p role="status">{ui("Processing operator request...")}</p>}
-          {error && (
-            <MessageBar className="alert error" role="alert">
-              {ui(error)}
-            </MessageBar>
-          )}
-          <WhatsAppReviewScreen api={api} />
-        </main>
+        <div className="operator-shell">
+          {sections}
+          <main id="main-content" className="operator-content" tabIndex={-1}>
+            {busy && (
+              <p role="status">{ui("Processing operator request...")}</p>
+            )}
+            {error && (
+              <MessageBar className="alert error" role="alert">
+                {ui(error)}
+              </MessageBar>
+            )}
+            <WhatsAppReviewScreen api={api} />
+          </main>
+        </div>
       </div>
     );
 
   if (!api)
     return (
-      <div className="operator-page">
+      <div className="operator-page operator-console">
         {header}
         <main id="main-content" className="operator-content" tabIndex={-1}>
           <section className="login-form onboarding-login">
@@ -401,408 +431,421 @@ export default function OperatorPortal() {
       </div>
     );
   return (
-    <div className="operator-page">
+    <div className="operator-page operator-console">
       {header}
-      <main id="main-content" className="operator-content" tabIndex={-1}>
-        <div className="operator-heading">
-          <h1 id="page-title" tabIndex={-1}>
-            {selected
-              ? selected.profile.name
-              : creating
-                ? ui("Register customer")
-                : ui("Customer onboarding")}
-          </h1>
-          <div className="operator-actions">
-            <Button
-              icon={<RefreshCw />}
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () =>
-                  selected
-                    ? adopt(
-                        await api.request(`/customers/${selected.customer_id}`),
-                      )
-                    : refresh(),
-                )
-              }
-            >
-              {ui(selected ? "Refresh customer" : "Refresh customers")}
-            </Button>
-            <Button
-              icon={<UserPlus />}
-              className="primary"
-              disabled={busy || creating}
-              onClick={() => {
-                setSelected(null);
-                setCreating(true);
-                setProfile(emptyProfile);
-                setInvite(null);
-              }}
-            >
-              {ui("Onboard new customer")}
-            </Button>
-          </div>
-        </div>
-        <p className="operator-description">
-          {ui(
-            canonical
-              ? "This portal records external workspace approval, configures commercial terms and controls scoped Production releases when configured. Sandbox signup is self-service."
-              : "This portal reviews customer verification and manages individual AI credits. USSD apps and menu editing live in the separate customer deployment.",
-          )}
-        </p>
-        {busy && <p role="status">{ui("Processing operator request...")}</p>}
-        {error && (
-          <MessageBar className="alert error" role="alert">
-            {ui(error)}
-          </MessageBar>
-        )}
-        {invite && (
-          <Card as="section" className="card">
-            <h2>{ui("Invitation recorded")}</h2>
-            <p>
-              {invite.email} · {ui(invite.role)}
-              {ui(
-                canonical
-                  ? ". Membership was recorded. Invitation delivery and customer credential issuance are unavailable; production access remains blocked."
-                  : ". The user can sign in to the customer portal with their verified SSO email. No email has been sent automatically.",
-              )}
-            </p>
-            {invite.token && (
-              <>
-                <p className="muted">
-                  {ui(
-                    "Development-only credential, shown once. Copy it before leaving this screen.",
-                  )}
-                </p>
-                <Label>
-                  {ui("Development customer token")}
-                  <Input
-                    type="password"
-                    readOnly
-                    value={invite.token}
-                    autoComplete="off"
-                  />
-                </Label>
-                <Button
-                  icon={<Copy />}
-                  className="secondary"
-                  onClick={() =>
-                    void run(async () => {
-                      await navigator.clipboard.writeText(invite.token!);
-                      setNotice("Development credential copied.");
-                    })
-                  }
-                >
-                  {ui("Copy development credential")}
-                </Button>
-              </>
-            )}
-          </Card>
-        )}
-        {creating && (
-          <Card as="section" className="card">
-            <div className="card-heading">
-              <h2>{ui("Register business")}</h2>
+      <div className="operator-shell">
+        {sections}
+        <main id="main-content" className="operator-content" tabIndex={-1}>
+          <div className="operator-heading">
+            <h1 id="page-title" tabIndex={-1}>
+              {selected
+                ? selected.profile.name
+                : creating
+                  ? ui("Register customer")
+                  : ui("Customer onboarding")}
+            </h1>
+            <div className="operator-actions">
               <Button
-                icon={<X />}
+                icon={<RefreshCw />}
                 className="secondary"
                 disabled={busy}
+                onClick={() =>
+                  void run(async () =>
+                    selected
+                      ? adopt(
+                          await api.request(
+                            `/customers/${selected.customer_id}`,
+                          ),
+                        )
+                      : refresh(),
+                  )
+                }
+              >
+                {ui(selected ? "Refresh customer" : "Refresh customers")}
+              </Button>
+              <Button
+                icon={<UserPlus />}
+                className="primary"
+                disabled={busy || creating}
                 onClick={() => {
-                  if (confirmLeave()) {
-                    setCreating(false);
-                    setProfile(emptyProfile);
-                  }
+                  setSelected(null);
+                  setCreating(true);
+                  setProfile(emptyProfile);
+                  setInvite(null);
                 }}
               >
-                {ui("Cancel onboarding")}
+                {ui("Onboard new customer")}
               </Button>
             </div>
-            {canonical && (
+          </div>
+          <p className="operator-description">
+            {ui(
+              canonical
+                ? "This portal records external workspace approval, configures commercial terms and controls scoped Production releases when configured. Sandbox signup is self-service."
+                : "This portal reviews customer verification and manages individual AI credits. USSD apps and menu editing live in the separate customer deployment.",
+            )}
+          </p>
+          {busy && <p role="status">{ui("Processing operator request...")}</p>}
+          {error && (
+            <MessageBar className="alert error" role="alert">
+              {ui(error)}
+            </MessageBar>
+          )}
+          {invite && (
+            <Card as="section" className="card">
+              <h2>{ui("Invitation recorded")}</h2>
               <p>
+                {invite.email} · {ui(invite.role)}
                 {ui(
-                  "Only the tenant name is created here. Developer access and Production approval are separate. No invitation or customer credential is issued.",
+                  canonical
+                    ? ". Membership was recorded. Invitation delivery and customer credential issuance are unavailable; production access remains blocked."
+                    : ". The user can sign in to the customer portal with their verified SSO email. No email has been sent automatically.",
                 )}
               </p>
-            )}
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run(async () => {
-                  const result = await api.request<{
-                    customer: OperatorCase;
-                    invitation: Invite | null;
-                  }>(
-                    "/customers",
-                    canonical ? { name: profile.name } : profile,
-                  );
-                  adopt(result.customer);
-                  setInvite(result.invitation);
-                  await refresh(0);
-                  setNotice(
-                    canonical
-                      ? "Tenant created without Developer credentials. Production requires separate operator approval."
-                      : "Customer created with a generated UID. Production access is blocked until approval.",
-                  );
-                });
-              }}
-            >
-              <fieldset disabled={busy}>
-                {profileFields
-                  .filter((field) => !canonical || field.key === "name")
-                  .map((field) => (
-                    <Label key={field.key}>
-                      {ui(field.label)}
-                      <Input
-                        type={
-                          field.key === "representative_email"
-                            ? "email"
-                            : "text"
-                        }
-                        required
-                        maxLength={field.max}
-                        value={profile[field.key]}
-                        onChange={(event) =>
-                          setProfile({
-                            ...profile,
-                            [field.key]:
-                              field.key === "country"
-                                ? event.target.value.toUpperCase()
-                                : event.target.value,
-                          })
-                        }
-                      />
-                    </Label>
-                  ))}
-                <Button icon={<UserPlus />} className="primary">
-                  {ui(
-                    canonical
-                      ? "Create tenant"
-                      : "Create customer and onboarding invitation",
-                  )}
-                </Button>
-              </fieldset>
-            </form>
-          </Card>
-        )}
-        {!selected && !creating && (
-          <>
-            {!customers.length && (
-              <section
-                className="operator-empty"
-                aria-labelledby="queue-empty-title"
-              >
-                <ClipboardCheck aria-hidden="true" size={32} />
-                <h2 id="queue-empty-title">
-                  {ui(
-                    offset === 0
-                      ? "No customers to review yet"
-                      : "No customers on this page.",
-                  )}
-                </h2>
-                <p>
-                  {ui(
-                    offset === 0
-                      ? "Refresh to check for new customers, or register a customer. Registration does not grant Production access."
-                      : "Return to the previous page to see earlier customers.",
-                  )}
-                </p>
-              </section>
-            )}
-            {!!customers.length && (
-              <Table
-                role="table"
-                className="operator-queue"
-                aria-label={ui("Customer verification queue")}
-                size="medium"
-              >
-                <TableHeader role="rowgroup">
-                  <TableRow role="row">
-                    <TableHeaderCell role="columnheader" scope="col">
-                      {ui("Customer")}
-                    </TableHeaderCell>
-                    <TableHeaderCell role="columnheader" scope="col">
-                      {ui("Verification")}
-                    </TableHeaderCell>
-                    <TableHeaderCell role="columnheader" scope="col">
-                      {ui("Business profile")}
-                    </TableHeaderCell>
-                    <TableHeaderCell role="columnheader" scope="col">
-                      {ui("Actions")}
-                    </TableHeaderCell>
-                  </TableRow>
-                </TableHeader>
-                <TableBody role="rowgroup">
-                  {customers.map((customer) => (
-                    <TableRow role="row" key={customer.customer_id}>
-                      <TableCell role="cell">
-                        <span
-                          className="operator-cell-label"
-                          aria-hidden="true"
-                        >
-                          {ui("Customer")}
-                        </span>
-                        <strong>{customer.name}</strong>
-                        <CustomerTechnicalDetails
-                          customerId={customer.customer_id}
-                          name={customer.name}
-                          onCopy={() => copyCustomerId(customer.customer_id)}
-                        />
-                      </TableCell>
-                      <TableCell role="cell">
-                        <span
-                          className="operator-cell-label"
-                          aria-hidden="true"
-                        >
-                          {ui("Verification")}
-                        </span>
-                        {customer.status ? (
-                          <StatusBadge status={customer.status} />
-                        ) : (
-                          <span>{ui("Onboarding record unavailable")}</span>
-                        )}
-                      </TableCell>
-                      <TableCell role="cell">
-                        <span
-                          className="operator-cell-label"
-                          aria-hidden="true"
-                        >
-                          {ui("Business profile")}
-                        </span>
-                        <span>
-                          {customer.onboarding_missing
-                            ? ui("Business profile metadata is unavailable.")
-                            : customer.country ||
-                              ui("Deployment-managed customer")}{" "}
-                          {customer.legacy && ui("· Existing access preserved")}
-                        </span>
-                      </TableCell>
-                      <TableCell role="cell">
-                        <span
-                          className="operator-cell-label"
-                          aria-hidden="true"
-                        >
-                          {ui("Actions")}
-                        </span>
-                        <Button
-                          icon={<ClipboardCheck />}
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () =>
-                              adopt(
-                                await api.request(
-                                  `/customers/${customer.customer_id}`,
-                                ),
-                              ),
-                            )
-                          }
-                        >
-                          {ui("Review {0}", { 0: customer.name })}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-            {(offset > 0 || customers.length >= 50) && (
-              <nav
-                className="operator-pagination"
-                aria-label={ui("Customer pages")}
-              >
+              {invite.token && (
+                <>
+                  <p className="muted">
+                    {ui(
+                      "Development-only credential, shown once. Copy it before leaving this screen.",
+                    )}
+                  </p>
+                  <Label>
+                    {ui("Development customer token")}
+                    <Input
+                      type="password"
+                      readOnly
+                      value={invite.token}
+                      autoComplete="off"
+                    />
+                  </Label>
+                  <Button
+                    icon={<Copy />}
+                    className="secondary"
+                    onClick={() =>
+                      void run(async () => {
+                        await navigator.clipboard.writeText(invite.token!);
+                        setNotice("Development credential copied.");
+                      })
+                    }
+                  >
+                    {ui("Copy development credential")}
+                  </Button>
+                </>
+              )}
+            </Card>
+          )}
+          {creating && (
+            <Card as="section" className="card">
+              <div className="card-heading">
+                <h2>{ui("Register business")}</h2>
                 <Button
-                  icon={<ChevronLeft />}
+                  icon={<X />}
                   className="secondary"
-                  disabled={busy || offset === 0}
-                  onClick={() =>
-                    void run(async () => refresh(Math.max(0, offset - 50)))
-                  }
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirmLeave()) {
+                      setCreating(false);
+                      setProfile(emptyProfile);
+                    }
+                  }}
                 >
-                  {ui("Previous customers")}
+                  {ui("Cancel onboarding")}
                 </Button>
-                <Button
-                  icon={<ChevronRight />}
-                  className="secondary"
-                  disabled={busy || customers.length < 50}
-                  onClick={() => void run(async () => refresh(offset + 50))}
-                >
-                  {ui("Next customers")}
-                </Button>
-              </nav>
-            )}
-          </>
-        )}
-        {selected && (
-          <>
-            <div className="catalogue-note">
-              <div className="verification-summary">
-                <StatusBadge status={selected.status} /> ·{" "}
-                <StatusBadge
-                  status={selected.production_allowed ? "approved" : "blocked"}
-                >
-                  {ui("Production ")}
-                  {selected.production_allowed ? ui("allowed") : ui("blocked")}
-                </StatusBadge>{" "}
-                {ui(" · Next review ")}
-                {uiDate(selected.review_due_at, true)}
-                <CustomerTechnicalDetails
-                  customerId={selected.customer_id}
-                  name={selected.profile.name}
-                  onCopy={() => copyCustomerId(selected.customer_id)}
-                />
               </div>
-            </div>
-            <CustomerReview
-              api={api}
-              selected={selected}
-              busy={busy}
-              run={run}
-              adopt={adopt}
-              refresh={() => refresh()}
-              setNotice={setNotice}
-              setInvite={setInvite}
-              canonical={canonical}
-              scopedProduction={scopedProduction}
-            />
-            <CreditManagement
-              api={api}
-              record={selected}
-              busy={busy}
-              run={run}
-              onNotice={setNotice}
-              unavailable={canonical}
-            />
-            <Card as="section" className="card onboarding-history">
-              <h2>{ui("Audited verification history")}</h2>
               {canonical && (
                 <p>
                   {ui(
-                    "Verification history is not exposed by the canonical operator API. Decisions are audited by the backend.",
+                    "Only the tenant name is created here. Developer access and Production approval are separate. No invitation or customer credential is issued.",
                   )}
                 </p>
               )}
-              {!canonical && !selected.events?.length && (
-                <p className="empty-state">
-                  {ui("No verification activity recorded.")}
-                </p>
-              )}
-              {selected.events?.map((event) => (
-                <article key={event.id}>
-                  <strong>{event.action}</strong>
-                  <p>{event.reason || ui("Recorded activity.")}</p>
-                  <small>
-                    {event.actor} ·{" "}
-                    {new Date(event.created_at * 1000).toLocaleString(
-                      interfaceLanguage === "fr" ? "fr-CD" : "en-US",
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => {
+                    const result = await api.request<{
+                      customer: OperatorCase;
+                      invitation: Invite | null;
+                    }>(
+                      "/customers",
+                      canonical ? { name: profile.name } : profile,
+                    );
+                    adopt(result.customer);
+                    setInvite(result.invitation);
+                    await refresh(0);
+                    setNotice(
+                      canonical
+                        ? "Tenant created without Developer credentials. Production requires separate operator approval."
+                        : "Customer created with a generated UID. Production access is blocked until approval.",
+                    );
+                  });
+                }}
+              >
+                <fieldset disabled={busy}>
+                  {profileFields
+                    .filter((field) => !canonical || field.key === "name")
+                    .map((field) => (
+                      <Label key={field.key}>
+                        {ui(field.label)}
+                        <Input
+                          type={
+                            field.key === "representative_email"
+                              ? "email"
+                              : "text"
+                          }
+                          required
+                          maxLength={field.max}
+                          value={profile[field.key]}
+                          onChange={(event) =>
+                            setProfile({
+                              ...profile,
+                              [field.key]:
+                                field.key === "country"
+                                  ? event.target.value.toUpperCase()
+                                  : event.target.value,
+                            })
+                          }
+                        />
+                      </Label>
+                    ))}
+                  <Button icon={<UserPlus />} className="primary">
+                    {ui(
+                      canonical
+                        ? "Create tenant"
+                        : "Create customer and onboarding invitation",
                     )}
-                  </small>
-                </article>
-              ))}
+                  </Button>
+                </fieldset>
+              </form>
             </Card>
-          </>
-        )}
-      </main>
+          )}
+          {!selected && !creating && (
+            <>
+              {!customers.length && (
+                <section
+                  className="operator-empty"
+                  aria-labelledby="queue-empty-title"
+                >
+                  <ClipboardCheck aria-hidden="true" size={32} />
+                  <h2 id="queue-empty-title">
+                    {ui(
+                      offset === 0
+                        ? "No customers to review yet"
+                        : "No customers on this page.",
+                    )}
+                  </h2>
+                  <p>
+                    {ui(
+                      offset === 0
+                        ? "Refresh to check for new customers, or register a customer. Registration does not grant Production access."
+                        : "Return to the previous page to see earlier customers.",
+                    )}
+                  </p>
+                </section>
+              )}
+              {!!customers.length && (
+                <Table
+                  role="table"
+                  className="operator-queue"
+                  aria-label={ui("Customer verification queue")}
+                  size="medium"
+                >
+                  <TableHeader role="rowgroup">
+                    <TableRow role="row">
+                      <TableHeaderCell role="columnheader" scope="col">
+                        {ui("Customer")}
+                      </TableHeaderCell>
+                      <TableHeaderCell role="columnheader" scope="col">
+                        {ui("Verification")}
+                      </TableHeaderCell>
+                      <TableHeaderCell role="columnheader" scope="col">
+                        {ui("Business profile")}
+                      </TableHeaderCell>
+                      <TableHeaderCell role="columnheader" scope="col">
+                        {ui("Actions")}
+                      </TableHeaderCell>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody role="rowgroup">
+                    {customers.map((customer) => (
+                      <TableRow role="row" key={customer.customer_id}>
+                        <TableCell role="cell">
+                          <span
+                            className="operator-cell-label"
+                            aria-hidden="true"
+                          >
+                            {ui("Customer")}
+                          </span>
+                          <strong>{customer.name}</strong>
+                          <CustomerTechnicalDetails
+                            customerId={customer.customer_id}
+                            name={customer.name}
+                            onCopy={() => copyCustomerId(customer.customer_id)}
+                          />
+                        </TableCell>
+                        <TableCell role="cell">
+                          <span
+                            className="operator-cell-label"
+                            aria-hidden="true"
+                          >
+                            {ui("Verification")}
+                          </span>
+                          {customer.status ? (
+                            <StatusBadge status={customer.status} />
+                          ) : (
+                            <span>{ui("Onboarding record unavailable")}</span>
+                          )}
+                        </TableCell>
+                        <TableCell role="cell">
+                          <span
+                            className="operator-cell-label"
+                            aria-hidden="true"
+                          >
+                            {ui("Business profile")}
+                          </span>
+                          <span>
+                            {customer.onboarding_missing
+                              ? ui("Business profile metadata is unavailable.")
+                              : customer.country ||
+                                ui("Deployment-managed customer")}{" "}
+                            {customer.legacy &&
+                              ui("· Existing access preserved")}
+                          </span>
+                        </TableCell>
+                        <TableCell role="cell">
+                          <span
+                            className="operator-cell-label"
+                            aria-hidden="true"
+                          >
+                            {ui("Actions")}
+                          </span>
+                          <Button
+                            icon={<ClipboardCheck />}
+                            className="secondary"
+                            aria-label={ui("Review {0}", { 0: customer.name })}
+                            disabled={busy}
+                            onClick={() =>
+                              void run(async () =>
+                                adopt(
+                                  await api.request(
+                                    `/customers/${customer.customer_id}`,
+                                  ),
+                                ),
+                              )
+                            }
+                          >
+                            {ui("Review")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+              {(offset > 0 || customers.length >= 50) && (
+                <nav
+                  className="operator-pagination"
+                  aria-label={ui("Customer pages")}
+                >
+                  <Button
+                    icon={<ChevronLeft />}
+                    className="secondary"
+                    disabled={busy || offset === 0}
+                    onClick={() =>
+                      void run(async () => refresh(Math.max(0, offset - 50)))
+                    }
+                  >
+                    {ui("Previous customers")}
+                  </Button>
+                  <Button
+                    icon={<ChevronRight />}
+                    className="secondary"
+                    disabled={busy || customers.length < 50}
+                    onClick={() => void run(async () => refresh(offset + 50))}
+                  >
+                    {ui("Next customers")}
+                  </Button>
+                </nav>
+              )}
+            </>
+          )}
+          {selected && (
+            <>
+              <div className="catalogue-note">
+                <div className="verification-summary">
+                  <StatusBadge status={selected.status} /> ·{" "}
+                  <StatusBadge
+                    status={
+                      selected.production_allowed ? "approved" : "blocked"
+                    }
+                  >
+                    {ui("Production ")}
+                    {selected.production_allowed
+                      ? ui("allowed")
+                      : ui("blocked")}
+                  </StatusBadge>{" "}
+                  {ui(" · Next review ")}
+                  {uiDate(selected.review_due_at, true)}
+                  <CustomerTechnicalDetails
+                    customerId={selected.customer_id}
+                    name={selected.profile.name}
+                    onCopy={() => copyCustomerId(selected.customer_id)}
+                  />
+                </div>
+              </div>
+              <CustomerReview
+                api={api}
+                selected={selected}
+                busy={busy}
+                run={run}
+                adopt={adopt}
+                refresh={() => refresh()}
+                setNotice={setNotice}
+                setInvite={setInvite}
+                canonical={canonical}
+                scopedProduction={scopedProduction}
+              />
+              <div className="onboarding-stack">
+                <CreditManagement
+                  api={api}
+                  record={selected}
+                  busy={busy}
+                  run={run}
+                  onNotice={setNotice}
+                  unavailable={canonical}
+                />
+                <Card as="section" className="card onboarding-history">
+                  <h2>{ui("Audited verification history")}</h2>
+                  {canonical && (
+                    <p>
+                      {ui(
+                        "Verification history is not exposed by the canonical operator API. Decisions are audited by the backend.",
+                      )}
+                    </p>
+                  )}
+                  {!canonical && !selected.events?.length && (
+                    <p className="empty-state">
+                      {ui("No verification activity recorded.")}
+                    </p>
+                  )}
+                  {selected.events?.map((event) => (
+                    <article key={event.id}>
+                      <strong>{event.action}</strong>
+                      <p>{event.reason || ui("Recorded activity.")}</p>
+                      <small>
+                        {event.actor} ·{" "}
+                        {new Date(event.created_at * 1000).toLocaleString(
+                          interfaceLanguage === "fr" ? "fr-CD" : "en-US",
+                        )}
+                      </small>
+                    </article>
+                  ))}
+                </Card>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

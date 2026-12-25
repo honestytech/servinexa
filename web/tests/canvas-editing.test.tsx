@@ -1115,6 +1115,10 @@ it("requires confirmation for an existing node type change and applies compatibl
     },
   );
   expect(onClose).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("dialog", { name: "Change node type?" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Node type")).toHaveValue("menu");
   fireEvent.change(screen.getByLabelText("Node type"), {
     target: { value: "collect" },
   });
@@ -1805,6 +1809,67 @@ it("asks before closing the step editor with unapplied edits", () => {
     ).getByRole("button", { name: "Discard changes" }),
   );
   expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+it("asks before closing with invalid configuration JSON or unapplied routing", () => {
+  const discard = () =>
+    screen.queryByRole("dialog", { name: "Discard unapplied changes?" });
+  const onClose = vi.fn();
+  const json = render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Step configuration"), {
+    target: { value: "{ not json" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(discard()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  json.unmount();
+  render(
+    <CanvasStepEditor
+      document={fixture("api-directed-process.mock")}
+      id="decide"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Next step for accepted"), {
+    target: { value: "review" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(discard()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("asks before closing with a typed but unset choice variable value", () => {
+  const onClose = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  // A clean second choice must not clear the first choice's staged value.
+  const first = within(screen.getByRole("group", { name: "Choice 1" }));
+  fireEvent.click(first.getByText("Set variables on selection"));
+  fireEvent.change(first.getByRole("combobox", { name: "Variable" }), {
+    target: { value: "currency" },
+  });
+  fireEvent.change(first.getByRole("textbox", { name: "Value" }), {
+    target: { value: "USD" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.getByRole("dialog", { name: "Discard unapplied changes?" }),
+  ).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("closes every step type without asking when nothing was edited", () => {
