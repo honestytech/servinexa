@@ -1,0 +1,304 @@
+/*
+ * Connections (approved canvas: Connections, API actions). The API list and
+ * the request editor become console panels with 40 px title bars; the
+ * toolbar, fields and tabs use the console control size (32 px, 44 px on
+ * touch); the empty state is a compact panel instead of a dashed box.
+ */
+.app-shell main .api-workspace {
+  gap: 12px;
+}
+
+/* Toolbar: compact search on the left, actions on the right. */
+.app-shell main .api-workspace-toolbar {
+  align-items: center;
+  gap: 8px;
+}
+.app-shell main .api-workspace-search {
+  flex: 0 1 20rem;
+  max-width: 20rem;
+}
+.app-shell main .api-workspace-search {
+  font-size: 0;
+}
+.app-shell main .api-workspace-search .fui-Input {
+  font-size: 0.875rem;
+}
+.app-shell main .api-workspace-toolbar .api-workspace-actions {
+  gap: 6px;
+}
+
+/* Panels. */
+.app-shell
+  main
+  :is(
+    .api-workspace-import,
+    .api-workspace-library,
+    .api-workspace-detail,
+    .api-workspace-empty
+  ) {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+}
+.app-shell main .api-workspace-grid {
+  grid-template-columns: minmax(15rem, 1fr) minmax(0, 3fr);
+  gap: 12px;
+}
+.app-shell main .api-workspace-library {
+  gap: 0;
+}
+
+/* 40 px title bars. */
+.app-shell
+  main
+  :is(.api-workspace-library, .api-workspace-import)
+  > .api-workspace-section-heading,
+.app-shell main .api-workspace-detail > .api-workspace-detail-heading {
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--cx-border);
+}
+.app-shell
+  main
+  .api-workspace
+  :is(.api-workspace-section-heading, .api-workspace-detail-heading)
+  :is(h2, h3) {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.app-shell main .api-workspace .api-workspace-section-heading svg {
+  width: 14px;
+  height: 14px;
+  color: var(--cx-muted);
+}
+.app-shell main .api-workspace-detail-heading .api-workspace-title {
+  gap: 8px;
+}
+
+/* Panel bodies. */
+.app-shell main .api-workspace-library > :not(.api-workspace-section-heading) {
+  margin: 8px;
+}
+.app-shell main .api-workspace-library > p[role="status"] {
+  margin: 4px 12px 10px;
+}
+.app-shell main .api-workspace-detail > :not(.api-workspace-detail-heading) {
+  margin-inline: 12px;
+}
+.app-shell
+  main
+  .api-workspace-detail
+  > :not(.api-workspace-detail-heading):first-of-type,
+.app-shell main .api-workspace-detail > .api-workspace-detail-heading + * {
+  margin-top: 12px;
+}
+.app-shell main .api-workspace-detail > :last-child {
+  margin-bottom: 12px;
+}
+.app-shell main .api-workspace-import > :not(.api-workspace-section-heading) {
+  margin: 12px;
+}
+
+/* API list: flat rows, the selected one tinted. */
+.app-shell main .api-workspace .api-workspace-list {
+  gap: 2px;
+}
+.fui-FluentProvider .app-shell main .api-workspace-option {
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+.fui-FluentProvider .app-shell main .api-workspace-option:hover {
+  background: #fafafb;
+}
+.fui-FluentProvider .app-shell main .api-workspace-option:has(input:checked) {
+  border-color: transparent;
+  background: #efedfb;
+}
+.app-shell main .api-workspace-option strong {
+  font-size: 0.8125rem;
+}
+.app-shell main .api-workspace-option code {
+  font-size: 0.75rem;
+}
+
+/* Empty state: compact and centred; the three steps sit in one ruled row. */
+.app-shell main .api-workspace-empty {
+  padding: 24px 16px 0;
+  text-align: center;
+}
+.app-shell main .api-workspace-empty .api-workspace-mark {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #efedfb;
+}
+.app-shell main .api-workspace-empty .api-workspace-mark svg {
+  width: 16px;
+  height: 16px;
+}
+.app-shell main .api-workspace-empty h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.app-shell main .api-workspace-empty > p {
+  margin: 4px auto 0;
+  max-width: 40rem;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+}
+.app-shell main .api-workspace-empty .api-workspace-guide {
+  gap: 0;
+  margin: 20px -16px 0;
+  padding: 0;
+  border-top: 1px solid var(--cx-border);
+}
+.app-shell main .api-workspace-empty .api-workspace-guide li {
+  gap: 4px;
+  padding: 12px 16px;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.8125rem;
+}
+.app-shell main .api-workspace-empty .api-workspace-guide li + li {
+  border-left: 1px solid var(--cx-border);
+}
+.app-shell main .api-workspace-empty .api-workspace-guide span {
+  font-size: 0.75rem;
+}
+@media (max-width: 760px) {
+  .app-shell main .api-workspace-empty .api-workspace-guide li + li {
+    border-top: 1px solid var(--cx-border);
+    border-left: 0;
+  }
+}
+
+/* The request editor sits flat inside its panel. */
+.app-shell main .api-workspace .api-request-editor {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.app-shell main .api-workspace .api-request-heading h4 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.app-shell main .api-workspace .api-request-heading-icon {
+  display: none;
+}
+.app-shell main .api-workspace .api-request-definition > .api-request-identity {
+  margin-bottom: 10px;
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .api-workspace
+  :is(.api-request-identity, .api-request-address > label) {
+  gap: 4px;
+  color: #374151;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+/* Wide screens: a narrower method column; narrow screens keep the
+   two-row phone layout from connections.css. */
+@media (min-width: 1101px) {
+  .app-shell main .api-workspace .api-request-address {
+    grid-template-columns: 7rem minmax(0, 1fr) auto auto;
+  }
+  .app-shell main .api-workspace .api-request-address > .action-tooltip-target {
+    margin-inline-start: 6px;
+  }
+}
+
+/* Tabs: 32 px underline tabs, 12 px labels. */
+.fui-FluentProvider .app-shell main .api-request-tabs button.api-request-tab {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+}
+.app-shell main .api-request-tab svg {
+  width: 14px;
+  height: 14px;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .fui-FluentProvider .app-shell main .api-request-tabs button.api-request-tab {
+    min-height: 44px;
+    height: 44px;
+  }
+}
+
+/* Field tables: the grey header row from the records panels. */
+.app-shell main .api-workspace .api-request-columns {
+  background: #f9fafb;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.app-shell main .api-workspace .api-request-empty {
+  border-style: solid;
+  border-color: var(--cx-border-soft);
+  font-size: 0.8125rem;
+}
+
+/* Compact fields and buttons with a mouse; touch keeps 44 px and 16 px text. */
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    .app-shell
+    main
+    .api-workspace
+    :is(.fui-Input, .fui-Select, .fui-Select__select) {
+    min-height: var(--cx-control);
+    height: var(--cx-control);
+  }
+  .fui-FluentProvider .app-shell main .api-workspace .fui-Input input,
+  .fui-FluentProvider .app-shell main .api-workspace .fui-Select__select {
+    min-height: 0;
+    height: 100%;
+    font-size: 0.8125rem;
+  }
+  .fui-FluentProvider
+    .app-shell
+    main
+    .api-workspace
+    .fui-Button:not(.api-request-tab) {
+    min-height: var(--cx-control);
+    height: var(--cx-control);
+    font-size: 0.8125rem;
+  }
+  .fui-FluentProvider
+    .app-shell
+    main
+    .api-workspace
+    .fui-Button.action-button--icon {
+    min-width: var(--cx-control);
+    width: var(--cx-control);
+  }
+  .fui-FluentProvider
+    .app-shell
+    main
+    .api-workspace
+    button.action-button--icon {
+    inline-size: var(--cx-control);
+    min-inline-size: var(--cx-control);
+    max-inline-size: var(--cx-control);
+    block-size: var(--cx-control);
+    min-block-size: var(--cx-control);
+  }
+}
+
+.app-shell main .api-workspace-detail .api-request-editor {
+  margin-block: 0;
+}
