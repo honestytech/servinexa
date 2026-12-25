@@ -19,6 +19,9 @@ export function useWorkspaceNavigation() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // Phones (≤600 px) move the navigation button from the top bar to a
+  // section bar under the availability strip.
+  const [isPhone, setIsPhone] = useState(false);
   const sidebar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,6 +30,14 @@ export function useWorkspaceNavigation() {
       setIsMobile(media.matches);
       if (!media.matches) setMobileOpen(false);
     };
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 600px)");
+    const update = () => setIsPhone(media.matches);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
@@ -104,7 +115,18 @@ export function useWorkspaceNavigation() {
     return () => {
       document.removeEventListener("keydown", handleKey);
       if (!alreadyLocked) document.body.classList.remove("navigation-open");
+      // The opener can be unmounted while the drawer is open (crossing the
+      // 600 px phone breakpoint swaps the navigation button): fall back to
+      // the navigation button that is rendered now.
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            'button[aria-controls="workspace-navigation"]',
+          ),
+        )
+          .find((button) => button.isConnected)
+          ?.focus();
     };
   }, [isMobile, mobileOpen]);
 
@@ -114,6 +136,7 @@ export function useWorkspaceNavigation() {
     sidebarCollapsed,
     setSidebarCollapsed,
     isMobile,
+    isPhone,
     sidebar,
   };
 }
