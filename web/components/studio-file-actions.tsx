@@ -49,6 +49,7 @@ export default function StudioFileActions({
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [dragging, setDragging] = useState(false);
   useEffect(
     () => () => {
       sequence.current++;
@@ -116,60 +117,99 @@ export default function StudioFileActions({
               "Choose a .studio.json file (up to 800 KB). Import creates a new saved draft in this app. Nothing is published or executed.",
             )}
           </p>
-          <FileUpload
-            label={t("Studio file")}
-            accept=".studio.json,application/json"
-            disabled={busy}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              const current = ++sequence.current;
-              setReading(false);
-              onClearError();
-              setDocument(undefined);
-              setTitle("");
-              setFileError("");
-              setConfirmed(false);
-              if (!file) return;
-              if (!file.name.toLowerCase().endsWith(".studio.json")) {
-                setFileError("Choose a .studio.json file.");
-                return;
-              }
-              if (file.size > studioFileLimit) {
-                setFileError("The Studio file must be at most 800 KB.");
-                return;
-              }
-              setReading(true);
-              void file
-                .arrayBuffer()
-                .then((bytes) => {
-                  if (sequence.current !== current) return;
-                  let source: string;
-                  try {
-                    source = new TextDecoder("utf-8", { fatal: true }).decode(
-                      bytes,
-                    );
-                  } catch {
-                    throw new Error(
-                      "Choose a valid .studio.json experience document.",
-                    );
-                  }
-                  const parsed = readStudioFile(source);
-                  setDocument(parsed);
-                  setTitle(parseExperience(parseJson(parsed.definition)).name);
-                })
-                .catch((cause) => {
-                  if (sequence.current === current)
-                    setFileError(
-                      cause instanceof Error
-                        ? cause.message
-                        : "Choose a valid .studio.json experience document.",
-                    );
-                })
-                .finally(() => {
-                  if (sequence.current === current) setReading(false);
-                });
+          <div
+            className={`studio-drop-zone${dragging ? " dragging" : ""}`}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes("Files")) return;
+              // Always accept file drags so onDrop can stop the browser from
+              // opening the file; while busy the drop is refused visibly.
+              event.preventDefault();
+              event.dataTransfer.dropEffect = busy ? "none" : "copy";
+              setDragging(!busy);
             }}
-          />
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node))
+                setDragging(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              const input =
+                event.currentTarget.querySelector<HTMLInputElement>(
+                  'input[type="file"]',
+                );
+              if (busy || !input || !event.dataTransfer.files.length) return;
+              // The dropped file goes through the same input and checks as
+              // a chosen one.
+              const files = new DataTransfer();
+              files.items.add(event.dataTransfer.files[0]!);
+              input.files = files.files;
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+            }}
+          >
+            <p className="studio-drop-title" aria-hidden="true">
+              {t("Drop a Studio file here")}
+            </p>
+            <p className="studio-drop-or" aria-hidden="true">
+              {t("or")}
+            </p>
+            <FileUpload
+              label={t("Studio file")}
+              accept=".studio.json,application/json"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                const current = ++sequence.current;
+                setReading(false);
+                onClearError();
+                setDocument(undefined);
+                setTitle("");
+                setFileError("");
+                setConfirmed(false);
+                if (!file) return;
+                if (!file.name.toLowerCase().endsWith(".studio.json")) {
+                  setFileError("Choose a .studio.json file.");
+                  return;
+                }
+                if (file.size > studioFileLimit) {
+                  setFileError("The Studio file must be at most 800 KB.");
+                  return;
+                }
+                setReading(true);
+                void file
+                  .arrayBuffer()
+                  .then((bytes) => {
+                    if (sequence.current !== current) return;
+                    let source: string;
+                    try {
+                      source = new TextDecoder("utf-8", { fatal: true }).decode(
+                        bytes,
+                      );
+                    } catch {
+                      throw new Error(
+                        "Choose a valid .studio.json experience document.",
+                      );
+                    }
+                    const parsed = readStudioFile(source);
+                    setDocument(parsed);
+                    setTitle(
+                      parseExperience(parseJson(parsed.definition)).name,
+                    );
+                  })
+                  .catch((cause) => {
+                    if (sequence.current === current)
+                      setFileError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Choose a valid .studio.json experience document.",
+                      );
+                  })
+                  .finally(() => {
+                    if (sequence.current === current) setReading(false);
+                  });
+              }}
+            />
+          </div>
           <Label>
             {t("Draft title")}
             <Input
