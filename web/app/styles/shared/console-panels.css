@@ -82,6 +82,35 @@
   border-color: #e5e7eb;
   border-radius: 6px;
 }
+/* Approved canvas (FlowSettings, Variables): one ruled row per variable,
+   name and type beside the initial value and its actions, when the
+   drawer has room. */
+.flow-settings-drawer .shared-variables {
+  container: shared-variables / inline-size;
+}
+@container shared-variables (min-width: 22rem) {
+  .flow-settings-drawer .flow-settings-section .shared-variable-row {
+    grid-template-columns: minmax(7rem, 2fr) minmax(0, 3fr);
+    align-items: center;
+    gap: 8px;
+    padding: 6px 2px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: transparent;
+  }
+  .fui-FluentProvider
+    .flow-settings-drawer
+    .shared-variable-row
+    > .shared-variable-label {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 2px 6px;
+  }
+  .flow-settings-drawer .shared-variable-label .fui-Badge {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
 
 /* ---------- Pill tabs (both panels) ---------- */
 .flow-settings-drawer .flow-settings-tabs,
