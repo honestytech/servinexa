@@ -1,0 +1,113 @@
+/* Sign in / sign up (approved canvas): a dark brand panel with the
+   headline and three product points, and a plain white form panel. */
+.login-page .login-story {
+  --servinexa-logo-light: none;
+  --servinexa-logo-dark: block;
+  justify-content: center;
+  gap: 0;
+  background: #111827;
+  color: #f9fafb;
+}
+.login-page .login-story > .brand {
+  position: absolute;
+  top: 32px;
+  left: 10%;
+  color: #f9fafb;
+}
+.login-page .login-story > .brand small {
+  color: #9ca3af;
+}
+.login-page .login-story > .eyebrow {
+  margin: 0 0 14px;
+  color: #c7d2fe;
+}
+.login-page .login-story h1 {
+  max-width: 26rem;
+  margin: 0 0 12px;
+  color: #ffffff;
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.login-page .login-story > p {
+  max-width: 26rem;
+  margin: 0 0 18px;
+  color: #d1d5db;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+/* The decorative visual becomes a short list of product points. */
+.login-page .login-story .login-visual {
+  display: grid;
+  gap: 8px;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.login-page .login-story :is(.visual-ring, .visual-center) {
+  display: none;
+}
+.login-page .login-story .visual-chip {
+  position: static;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #e5e7eb;
+  font-size: 0.875rem;
+}
+.login-page .login-story .visual-chip svg {
+  color: #34d399;
+}
+.login-page .login-story > .login-foot {
+  position: absolute;
+  bottom: 28px;
+  left: 10%;
+  color: #9ca3af;
+}
+
+/* Form panel */
+.login-page .login-form-area {
+  background: #ffffff;
+}
+.login-page .login-form {
+  max-width: 360px;
+}
+.login-page .login-form > .login-symbol,
+.login-page .login-form > .eyebrow {
+  display: none;
+}
+.login-page .login-form h2 {
+  margin-bottom: 6px;
+  font-size: 1.375rem;
+  letter-spacing: -0.01em;
+}
+.login-page .login-form > p.muted {
+  margin-bottom: 18px;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+/* One column on narrow screens: the brand panel is a compact header. */
+@media (max-width: 900px) {
+  .login-page {
+    grid-template-columns: 1fr;
+  }
+  .login-page .login-story {
+    padding: 96px 28px 28px;
+  }
+  .login-page .login-story > .brand {
+    top: 24px;
+    left: 28px;
+  }
+  .login-page .login-story > .login-foot {
+    display: none;
+  }
+  /* The language switcher's row continues the dark brand panel. */
+  .login-page {
+    background: #111827;
+  }
+}

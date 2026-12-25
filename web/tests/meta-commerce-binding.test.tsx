@@ -531,6 +531,9 @@ describe("local managed commerce proposals", () => {
         );
       }
       const catalog = await screen.findByLabelText("Existing Meta catalog ID");
+      // The field renders before the binding loads; typing into the disabled
+      // fieldset (or before its reset) loses the edit on slow runners.
+      await waitFor(() => expect(catalog).toBeEnabled(), { timeout: 5000 });
       fireEvent.change(catalog, { target: { value: "987654" } });
       if (mode === "uncertain") {
         fireEvent.click(
@@ -538,6 +541,8 @@ describe("local managed commerce proposals", () => {
         );
         await screen.findByText(
           "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
+          {},
+          { timeout: 5000 },
         );
       }
       providerStage = 2;

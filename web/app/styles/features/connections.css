@@ -1157,3 +1157,45 @@
     margin-inline-start: 0;
   }
 }
+
+/* ---------- Connections › Channels & testing: testing tools ----------
+   The phone simulator and the payment test sit side by side as console
+   panels (approved canvas: "Testing tools"). */
+.app-shell main .testing-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+.app-shell main .testing-tools:empty {
+  display: none;
+}
+.fui-FluentProvider .app-shell main .testing-tools .payment-test-panel {
+  gap: 10px;
+  max-width: none;
+  margin: 0;
+  padding: 0 12px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  box-shadow: none;
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .testing-tools
+  .payment-test-panel
+  > .payment-test-header {
+  min-height: 40px;
+  margin: 0 -12px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--cx-border-soft);
+}
+.fui-FluentProvider .app-shell main .testing-tools .payment-test-header h3 {
+  margin: 0;
+  color: var(--cx-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
