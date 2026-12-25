@@ -43,8 +43,14 @@
   background: var(--cx-surface);
 }
 .app-shell main .api-workspace-grid {
-  grid-template-columns: minmax(15rem, 1fr) minmax(0, 3fr);
   gap: 12px;
+}
+/* Wide screens: list a quarter, editor three quarters. Below 761 px the
+   one-column layout from connections.css applies. */
+@media (min-width: 761px) {
+  .app-shell main .api-workspace-grid {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 3fr);
+  }
 }
 .app-shell main .api-workspace-library {
   gap: 0;
