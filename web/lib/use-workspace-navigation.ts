@@ -19,6 +19,9 @@ export function useWorkspaceNavigation() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // Phones (≤600 px) move the navigation button from the top bar to a
+  // section bar under the availability strip.
+  const [isPhone, setIsPhone] = useState(false);
   const sidebar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,6 +30,14 @@ export function useWorkspaceNavigation() {
       setIsMobile(media.matches);
       if (!media.matches) setMobileOpen(false);
     };
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 600px)");
+    const update = () => setIsPhone(media.matches);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
@@ -114,6 +125,7 @@ export function useWorkspaceNavigation() {
     sidebarCollapsed,
     setSidebarCollapsed,
     isMobile,
+    isPhone,
     sidebar,
   };
 }

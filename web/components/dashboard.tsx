@@ -282,7 +282,8 @@ export default function Dashboard({
     document.addEventListener("keydown", open);
     return () => document.removeEventListener("keydown", open);
   }, [paletteAvailable]);
-  const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile } = navigation;
+  const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile, isPhone } =
+    navigation;
   const studio = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
@@ -1667,15 +1668,20 @@ export default function Dashboard({
       >
         <header className="topbar workspace-header">
           <div className="workspace-header-content">
-            <Button
-              className="icon-button mobile-menu"
-              aria-label={ui("Open navigation")}
-              aria-expanded={mobileOpen}
-              aria-controls="workspace-navigation"
-              onClick={() => setMobileOpen(true)}
-            >
-              <MenuIcon size={22} />
-            </Button>
+            {!isPhone && (
+              <Button
+                className="icon-button mobile-menu"
+                aria-label={ui("Open navigation")}
+                aria-expanded={mobileOpen}
+                aria-controls="workspace-navigation"
+                onClick={() => setMobileOpen(true)}
+              >
+                <MenuIcon size={22} />
+              </Button>
+            )}
+            <span className="phone-brand-mark" aria-hidden="true">
+              <ServinexaMark size={24} />
+            </span>
             <section
               className="selected-app-bar"
               aria-label={ui("Selected app workspace")}
@@ -1837,6 +1843,22 @@ export default function Dashboard({
               </Button>
             )}
           </section>
+        )}
+        {isPhone && (
+          <div className="phone-section-bar">
+            <Button
+              className="icon-button mobile-menu"
+              aria-label={ui("Open navigation")}
+              aria-expanded={mobileOpen}
+              aria-controls="workspace-navigation"
+              onClick={() => setMobileOpen(true)}
+            >
+              <MenuIcon size={20} />
+            </Button>
+            <span className="phone-section-name" aria-hidden="true">
+              {t[page]}
+            </span>
+          </div>
         )}
         <main
           id="main-content"
