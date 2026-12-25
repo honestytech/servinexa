@@ -1978,25 +1978,8 @@ export default function Dashboard({
                       placeholder={ui("Name your draft")}
                     />
                   </Label>
-                  <Button
-                    lang={language}
-                    className={modernStudio ? "primary" : "secondary"}
-                    iconOnly={modernStudio}
-                    disabled={
-                      !editable ||
-                      !!busy ||
-                      !draftTitle.trim() ||
-                      !!issues.length ||
-                      hasJsonErrors
-                    }
-                    onClick={saveDraft}
-                  >
-                    <Save size={15} />
-                    {t.save}
-                  </Button>
                   {api instanceof ControlWorkspace && experience && (
                     <Button
-                      iconOnly={modernStudio}
                       className="secondary"
                       disabled={!!busy || hasJsonErrors}
                       onClick={() =>
@@ -2017,7 +2000,7 @@ export default function Dashboard({
                     environment === "sandbox" && (
                       <Button
                         type="button"
-                        iconOnly={modernStudio}
+                        className="secondary"
                         icon={<Network size={17} />}
                         disabled={canvasEditing}
                         onClick={() => setRealApiOpen(true)}
@@ -2025,10 +2008,24 @@ export default function Dashboard({
                         {ui("Real API testing")}
                       </Button>
                     )}
+                  <Button
+                    lang={language}
+                    className="secondary"
+                    disabled={
+                      !editable ||
+                      !!busy ||
+                      !draftTitle.trim() ||
+                      !!issues.length ||
+                      hasJsonErrors
+                    }
+                    onClick={saveDraft}
+                  >
+                    <Save size={15} />
+                    {t.save}
+                  </Button>
                   <DialogButton
                     lang={language}
-                    className={modernStudio ? "secondary" : "primary"}
-                    iconOnly={modernStudio}
+                    className="primary"
                     title={
                       !publishable
                         ? ui(

@@ -1,0 +1,181 @@
+/* Menu Studio header (approved canvas): labelled actions in the order
+   Validate · Real API testing · Save draft · Publish (primary). When the
+   workspace is narrow the labels are visually hidden and the buttons become
+   square icons; their accessible names never change. */
+.fui-FluentProvider
+  .app-shell
+  .studio-page--canvas
+  .toolbar-actions
+  > .action-tooltip-target {
+  width: auto;
+  inline-size: auto;
+  flex: none;
+}
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    .app-shell
+    .studio-page--canvas
+    .toolbar-actions
+    .action-button {
+    min-height: max(var(--cx-control), 2rem);
+    height: auto;
+    padding-block: 0;
+    padding-inline: 10px;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+  }
+  .fui-FluentProvider
+    .app-shell
+    .studio-page--canvas
+    .toolbar-actions
+    .studio-draft-title
+    .fui-Input {
+    min-height: max(var(--cx-control), 2rem);
+    height: auto;
+  }
+  .fui-FluentProvider
+    .app-shell
+    .studio-page--canvas
+    .toolbar-actions
+    .studio-draft-title
+    .fui-Input
+    input {
+    min-height: 2rem;
+    height: auto;
+    padding-block: 0;
+  }
+}
+@container workspace (max-width: 64rem) {
+  .fui-FluentProvider
+    .app-shell
+    .studio-page--canvas
+    .toolbar-actions
+    .action-button
+    .action-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .fui-FluentProvider
+    .app-shell
+    .studio-page--canvas
+    .toolbar-actions
+    .action-button {
+    min-width: max(var(--cx-control), 2rem);
+    padding-inline: 0;
+  }
+}
+
+/* ---------- Canvas step cards (approved canvas) ----------
+   A ruled header strip (kind icon and step code) with the card's actions
+   at its end, the entry tag as a pill, and ruled choice rows. Text sizes
+   are unchanged (readable-canvas checks). */
+.canonical-canvas .flow-card.canonical-node {
+  position: relative;
+  gap: 8px;
+  padding: 0 12px 10px;
+  border-radius: 8px;
+}
+.canonical-canvas .flow-card.canonical-node.selected {
+  padding: 0 11px 9px;
+}
+.canonical-canvas .canonical-node > .flow-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0 -12px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--cx-border-soft, #eef0f3);
+  border-radius: 8px 8px 0 0;
+  background: #fafafb;
+}
+.canonical-canvas .canonical-node.selected > .flow-meta {
+  margin: 0 -11px;
+  padding-inline: 11px;
+}
+.canonical-canvas .canonical-node:has(> .canvas-node-actions) > .flow-meta {
+  padding-inline-end: 52px;
+}
+.canonical-canvas
+  .canonical-node:has(> .canvas-node-actions > :nth-child(2))
+  > .flow-meta {
+  padding-inline-end: 92px;
+}
+.canonical-canvas
+  .canonical-node:has(> .canvas-node-actions > :nth-child(3))
+  > .flow-meta {
+  padding-inline-end: 132px;
+}
+.canonical-canvas .canonical-node .flow-kind {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #efedfb;
+  color: #4f46b8;
+}
+.canonical-canvas .canonical-node .flow-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-weight: 600;
+}
+/* Actions sit in the header strip. */
+.canonical-canvas .canonical-node > .canvas-node-actions {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  gap: 4px;
+  margin: 0;
+}
+.canonical-canvas .canonical-node.selected > .canvas-node-actions {
+  top: 3px;
+  right: 5px;
+}
+.canonical-canvas .canonical-node .canvas-node-actions .action-button--icon {
+  border-color: transparent;
+  background: transparent;
+}
+.canonical-canvas
+  .canonical-node
+  .canvas-node-actions
+  .action-button--icon:hover {
+  background: #f1f2f6;
+}
+/* Entry tag as a pill. */
+.canonical-canvas .canonical-node > .muted.small {
+  justify-self: start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #efedfb;
+  color: #4f46b8;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+/* Ruled choice rows. */
+.canonical-canvas .canonical-node .flow-routes li {
+  margin: 0;
+  padding-block: 4px;
+  border-top: 1px solid var(--cx-border-soft, #eef0f3);
+}
+.canonical-canvas .canonical-node .flow-routes li > strong {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--cx-muted, #6b7280);
+}
+.canonical-canvas .canonical-node .flow-foot {
+  color: var(--cx-muted, #6b7280);
+}
+
+/* View tools (zoom, fit, layout) at the bottom left, as in the canvas. */
+.fui-FluentProvider .canonical-canvas .react-flow__panel.canvas-view-tools {
+  left: 0.5rem;
+  right: auto;
+  margin: 0 0 0.75rem;
+  border-color: var(--cx-border, #e5e7eb);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px #19213a14;
+}
