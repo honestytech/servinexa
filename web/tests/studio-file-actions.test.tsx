@@ -49,7 +49,21 @@ describe("Studio file actions", () => {
     // The parent marks the actions disabled while its import is pending.
     rerender(<StudioFileActions {...props} disabled />);
     const zone = window.document.querySelector(".studio-drop-zone")!;
-    const dataTransfer = { types: ["Files"], dropEffect: "copy", files: [] };
+    const dropped = new File(
+      [writeStudioFile(document)],
+      "dropped.studio.json",
+      {
+        type: "application/json",
+      },
+    );
+    const dataTransfer = {
+      types: ["Files"],
+      dropEffect: "copy",
+      files: [dropped],
+    };
+    const input = screen.getByLabelText("Studio file") as HTMLInputElement;
+    const change = vi.fn();
+    input.addEventListener("change", change);
     // Read dropEffect after React's root listener has handled the event.
     let effect = "";
     const read = (event: Event) => {
@@ -61,7 +75,25 @@ describe("Studio file actions", () => {
     window.document.removeEventListener("dragover", read);
     expect(effect).toBe("none");
     expect(zone).not.toHaveClass("dragging");
-    expect(fireEvent.drop(zone, { dataTransfer })).toBe(false);
+    // jsdom has no DataTransfer; staging a dropped file constructs one, so a
+    // spy proves the busy drop never reaches the file input.
+    const staged = vi.fn();
+    vi.stubGlobal(
+      "DataTransfer",
+      class {
+        items = { add: staged };
+        files = [];
+      },
+    );
+    try {
+      expect(fireEvent.drop(zone, { dataTransfer })).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(staged).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    expect(input.files?.length ?? 0).toBe(0);
+    expect(screen.queryByText("dropped.studio.json")).toBeNull();
     expect(props.onImport).not.toHaveBeenCalled();
   });
 
