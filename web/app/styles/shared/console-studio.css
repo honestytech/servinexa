@@ -97,19 +97,6 @@
   margin: 0 -11px;
   padding-inline: 11px;
 }
-.canonical-canvas .canonical-node:has(> .canvas-node-actions) > .flow-meta {
-  padding-inline-end: 52px;
-}
-.canonical-canvas
-  .canonical-node:has(> .canvas-node-actions > :nth-child(2))
-  > .flow-meta {
-  padding-inline-end: 92px;
-}
-.canonical-canvas
-  .canonical-node:has(> .canvas-node-actions > :nth-child(3))
-  > .flow-meta {
-  padding-inline-end: 132px;
-}
 .canonical-canvas .canonical-node .flow-kind {
   display: inline-grid;
   place-items: center;
@@ -123,18 +110,9 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-weight: 600;
 }
-/* Actions sit in the header strip. */
-.canonical-canvas .canonical-node > .canvas-node-actions {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  gap: 4px;
-  margin: 0;
-}
-.canonical-canvas .canonical-node.selected > .canvas-node-actions {
-  top: 3px;
-  right: 5px;
-}
+/* Actions stay in the card's flow (below the routes): in the header strip
+   their count changed the title's wrap, and so the card height that
+   auto-arrange measures, and on phones the step-links panel covered them. */
 .canonical-canvas .canonical-node .canvas-node-actions .action-button--icon {
   border-color: transparent;
   background: transparent;
