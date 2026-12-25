@@ -124,9 +124,30 @@
 .validation-errors li {
   margin-bottom: 2px;
 }
+.validation-errors summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+/* The default disclosure triangle is lost with display:flex; draw it. */
+.validation-errors summary::before {
+  content: "▸";
+}
+.validation-errors[open] summary::before {
+  content: "▾";
+}
+.validation-errors summary::-webkit-details-marker {
+  display: none;
+}
 @media (pointer: fine) and (min-width: 601px) {
   .validation-errors summary {
     min-height: 24px;
+  }
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .validation-errors summary {
+    min-height: 44px;
   }
 }
 @media (forced-colors: active) {
