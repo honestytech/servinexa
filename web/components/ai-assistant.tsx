@@ -306,7 +306,6 @@ export default function AiAssistant({
           <Card as="section" className="card proposal-card proposal-empty">
             <div className="card-heading">
               <h2>{ui("Proposal")}</h2>
-              <Badge className="pill">{ui("Nothing applied")}</Badge>
             </div>
             <div className="empty-state">
               <strong>{ui("No proposal yet")}</strong>
