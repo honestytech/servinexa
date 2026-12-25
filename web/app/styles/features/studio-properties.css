@@ -450,3 +450,25 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Approved canvas (EdMenu): an open choice reads as one row — Key, Label,
+   Next step and remove — when the editor has room; bindings stay below. */
+.canvas-step-editor.studio-properties .canvas-step-tab {
+  container: step-tab / inline-size;
+}
+@container step-tab (min-width: 20rem) {
+  .canvas-step-editor.studio-properties .canvas-choice-fields {
+    grid-template-columns: 4.75rem minmax(0, 1fr) minmax(0, 1fr);
+    align-items: end;
+  }
+  .canvas-step-editor.studio-properties
+    .canvas-choice-fields
+    > .canvas-choice-destination {
+    grid-column: auto;
+  }
+  .canvas-step-editor.studio-properties
+    .canvas-choice-fields
+    > :nth-child(n + 5) {
+    grid-column: 1 / -1;
+  }
+}
