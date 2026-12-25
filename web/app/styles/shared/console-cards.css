@@ -138,8 +138,9 @@
   font-weight: 500;
 }
 
-/* Compact controls with a mouse (touch keeps 44 px). Fields keep 16 px text
-   everywhere for readability (a11y text-spacing check). */
+/* Compact controls with a mouse (touch keeps 44 px): 2rem, so they grow
+   with enlarged text. Fields keep 16 px text everywhere for readability
+   (a11y text-spacing check). */
 @media (pointer: fine) and (min-width: 601px) {
   .fui-FluentProvider
     .app-shell
@@ -147,8 +148,8 @@
     :not(.console-overview)
     > .card
     :is(.fui-Input, .fui-Select) {
-    min-height: var(--cx-control);
-    height: var(--cx-control);
+    min-height: 2rem;
+    height: auto;
   }
   .fui-FluentProvider
     .app-shell
@@ -156,8 +157,9 @@
     :not(.console-overview)
     > .card
     :is(.fui-Input input, .fui-Select__select) {
-    min-height: 0;
-    height: 100%;
+    min-height: 2rem;
+    height: auto;
+    padding-block: 0;
   }
   .fui-FluentProvider
     .app-shell
@@ -165,7 +167,7 @@
     :not(.console-overview)
     > .card
     .fui-Button:not(.fui-Tab) {
-    min-height: var(--cx-control);
+    min-height: 2rem;
     height: auto;
     font-size: 0.8125rem;
   }
@@ -191,13 +193,14 @@
 .app-shell main .app-settings-grid {
   gap: 12px;
 }
-@media (min-width: 1051px) {
+/* Measured on the workspace container, so enlarged text or a narrow
+   workspace still stacks the cards (container-layout.css). */
+@container workspace (min-width: 60rem) {
   .app-shell main .app-settings-grid {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   }
 }
 .app-shell main .app-settings-grid > .danger-card {
-  order: 99;
   grid-column: 1 / -1;
 }
 
@@ -207,7 +210,7 @@
   gap: 12px;
   align-items: start;
 }
-@media (min-width: 1051px) {
+@container workspace (min-width: 60rem) {
   .app-shell main .billing-stack {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

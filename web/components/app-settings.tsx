@@ -176,25 +176,6 @@ export default function AppSettings({
           </>
         )}
       </Card>
-      {canonical && availabilityClient && (
-        <ApplicationOffboarding
-          client={availabilityClient}
-          app={app}
-          admin={identity.role === "admin"}
-          onUpdated={(updated) =>
-            onUpdated({
-              ...app,
-              status: "unpublished",
-              ...(updated.availability
-                ? { availability: updated.availability }
-                : {}),
-              ...(updated.offboarding
-                ? { offboarding: updated.offboarding }
-                : {}),
-            })
-          }
-        />
-      )}
       {canonical && availabilityClient ? (
         <ScopedAvailability
           client={availabilityClient}
@@ -300,6 +281,25 @@ export default function AppSettings({
             ]}
           />
         </Card>
+      )}
+      {canonical && availabilityClient && (
+        <ApplicationOffboarding
+          client={availabilityClient}
+          app={app}
+          admin={identity.role === "admin"}
+          onUpdated={(updated) =>
+            onUpdated({
+              ...app,
+              status: "unpublished",
+              ...(updated.availability
+                ? { availability: updated.availability }
+                : {}),
+              ...(updated.offboarding
+                ? { offboarding: updated.offboarding }
+                : {}),
+            })
+          }
+        />
       )}
     </div>
   );
