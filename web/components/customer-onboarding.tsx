@@ -43,11 +43,15 @@ export default function CustomerOnboarding({
   identity,
   onBack,
   canonical = false,
+  topbar,
 }: {
   api: DocumentApi;
   identity: Identity;
   onBack: () => void;
   canonical?: boolean;
+  /** Console top bar (approved canvas): when given, the page sits in the
+   * console shell and the language choice lives in its account menu. */
+  topbar?: React.ReactNode;
 }) {
   const {
     t: ui,
@@ -150,30 +154,53 @@ export default function CustomerOnboarding({
       !dirty || window.confirm(ui("Discard unsaved business profile changes?"))
     );
   }
+  const shell = (page: React.ReactNode) =>
+    topbar ? (
+      <div className="app-shell catalogue-shell">
+        {topbar}
+        {page}
+      </div>
+    ) : (
+      page
+    );
   if (canonical || record?.approval_mode === "external") {
-    return (
+    return shell(
       <main id="main-content" tabIndex={-1} className="catalogue-page">
         <div className="catalogue-content">
-          <header className="section-heading">
-            <Button icon={<ArrowLeft />} onClick={onBack}>
-              {ui(" Back to My apps")}
-            </Button>
-            <h1 id="page-title" tabIndex={-1}>
-              {ui("Production access")}
-            </h1>
-            <LanguageSwitcher />
-            <Button
-              icon={<RefreshCw />}
-              disabled={busy}
-              onClick={() =>
-                void operation(async () =>
-                  adopt(await api.request("/onboarding")),
-                )
-              }
-            >
-              {ui("Refresh approval")}
-            </Button>
-          </header>
+          <div className="catalogue-hero">
+            <div>
+              <h1 id="page-title" tabIndex={-1}>
+                {ui("Production access")}
+              </h1>
+              <p>
+                {ui(
+                  "Workspace approval for Production. It is reused across apps and versions.",
+                )}
+              </p>
+            </div>
+            <div className="catalogue-actions">
+              {!topbar && <LanguageSwitcher />}
+              <Button
+                className="secondary"
+                icon={<ArrowLeft />}
+                onClick={onBack}
+              >
+                {ui(" Back to My apps")}
+              </Button>
+              <Button
+                className="secondary"
+                icon={<RefreshCw />}
+                disabled={busy}
+                onClick={() =>
+                  void operation(async () =>
+                    adopt(await api.request("/onboarding")),
+                  )
+                }
+              >
+                {ui("Refresh approval")}
+              </Button>
+            </div>
+          </div>
           {error && <MessageBar intent="error">{ui(error)}</MessageBar>}
           {!record ? (
             <p>{ui("Loading...")}</p>
@@ -232,15 +259,17 @@ export default function CustomerOnboarding({
             </>
           )}
         </div>
-      </main>
+      </main>,
     );
   }
-  return (
+  return shell(
     <main id="main-content" tabIndex={-1} className="catalogue-page">
       <div className="catalogue-content">
-        <div className="onboarding-language">
-          <LanguageSwitcher />
-        </div>
+        {!topbar && (
+          <div className="onboarding-language">
+            <LanguageSwitcher />
+          </div>
+        )}
         <div className="section-heading">
           <Button
             className="secondary"
@@ -622,6 +651,6 @@ export default function CustomerOnboarding({
           )
         )}
       </div>
-    </main>
+    </main>,
   );
 }

@@ -16,6 +16,18 @@ export function auditActionLabel(action: string) {
     "version.published": "Version published",
     "menu.published": "Version published",
     "version.restored": "Version restored",
+    "draft.published": "Draft published",
+    "application.promoted": "App promoted",
+    "simulation.requested": "Simulation requested",
+    "simulation.created": "Simulation created",
+    "profile.updated": "Profile updated",
+    "integration.configured": "Integration configured",
+    "onboarding.submitted": "Onboarding submitted",
+    "member.invited": "Member invited",
+    "member.removed": "Member removed",
+    "member.role_changed": "Member role changed",
+    "website_chat.configured": "Website chat configured",
+    "phone_verification.configured": "Phone verification configured",
   };
   if (known[action]) return known[action];
   const words = action.replace(/[._]+/g, " ").trim();

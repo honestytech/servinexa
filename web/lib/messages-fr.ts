@@ -2219,4 +2219,18 @@ export const frenchMessages: Record<string, string> = {
   Updated: "Mise à jour",
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
+  "Draft published": "Brouillon publié",
+  "App promoted": "Application promue",
+  "Simulation requested": "Simulation demandée",
+  "Simulation created": "Simulation créée",
+  "Profile updated": "Profil mis à jour",
+  "Integration configured": "Intégration configurée",
+  "Onboarding submitted": "Dossier d’accès soumis",
+  "Member invited": "Membre invité",
+  "Member removed": "Membre retiré",
+  "Member role changed": "Rôle du membre modifié",
+  "Website chat configured": "Chat du site configuré",
+  "Phone verification configured": "Vérification téléphonique configurée",
+  "Workspace approval for Production. It is reused across apps and versions.":
+    "Approbation de l’espace de travail pour la Production. Elle est réutilisée pour toutes les applications et versions.",
 };
