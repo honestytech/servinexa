@@ -283,8 +283,13 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
     .getByLabel("Step message", { exact: true })
     .fill("Bienvenue sur {" + variable + "} ({currency})");
   await page.getByRole("button", { name: "Apply step", exact: true }).click();
-  await page
-    .getByLabel("Draft title", { exact: true })
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const saveDialog = page.getByRole("dialog", {
+    name: "Save menu draft",
+    exact: true,
+  });
+  await saveDialog
+    .getByRole("textbox", { name: "Draft name", exact: true })
     .fill("Shared currency " + info.project.name);
   const saving = page.waitForResponse(
     (response) =>
@@ -293,7 +298,9 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
         controlApiPathname(new URL(response.url()).pathname) ?? "",
       ),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await saveDialog
+    .getByRole("button", { name: "Save draft", exact: true })
+    .click();
   const saved = await saving;
   expect(saved.status()).toBe(201);
   const draft = await saved.json();

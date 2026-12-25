@@ -1,9 +1,10 @@
 /* Console theme for the Studio workspace (direction C).
-   Loaded last and scoped to .app-shell so the website and Admin keep their
-   own look. Controls are compact (32 px) for fine pointers and grow back to
-   44 px touch targets on coarse pointers (see DESIGN.md). */
+   Loaded last and scoped to .app-shell so the website keeps its own look;
+   the Admin console (.operator-page) shares the tokens. Studio controls are compact (32 px) for fine pointers and grow
+   back to 44 px touch targets on coarse pointers; Admin keeps 44 px controls everywhere (see DESIGN.md). */
 
-.app-shell {
+.app-shell,
+.operator-page {
   --cx-bg: #f3f4f6;
   --cx-surface: #ffffff;
   --cx-border: #e5e7eb;
@@ -35,9 +36,16 @@
 .app-shell.sidebar-collapsed {
   --sidebar-width: 3.5rem;
 }
-/* Touch screens and phone-width layouts keep 44px targets. */
+/* Admin keeps 44px controls (DESIGN.md). */
+.operator-page {
+  --cx-control: 44px;
+}
+/* Touch screens and phone-width layouts keep 44px targets. Dialogs render in
+   a portal outside .app-shell, so they opt in on their own. */
 @media (pointer: coarse), (max-width: 600px) {
-  .app-shell {
+  .app-shell,
+  .operator-page,
+  .console-dialog {
     --cx-control: 44px;
   }
 }
@@ -1835,4 +1843,58 @@
 .catalogue-shell .catalogue-guidance .catalogue-guidance-extra {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* ---------- Phone: brand mark in the header, section bar below ----------
+   Approved canvas (phone): logo · app + environment · account in the top
+   bar; the navigation button moves to a section bar under the availability
+   strip, next to the current page name. Only one "Open navigation" button
+   is ever rendered visibly. */
+.phone-brand-mark,
+.phone-section-bar {
+  display: none;
+}
+@media (max-width: 600px) {
+  .app-shell
+    .workspace-header-content
+    > .action-tooltip-target:has(> .mobile-menu) {
+    display: none;
+  }
+  .app-shell .workspace-header .phone-brand-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding-inline: 2px 4px;
+  }
+  .app-shell .phone-section-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding-inline: 4px 12px;
+    border-bottom: 1px solid var(--cx-border);
+    background: var(--cx-surface);
+  }
+  .app-shell .phone-section-bar .action-tooltip-target:has(> .mobile-menu) {
+    display: inline-flex;
+    flex: none;
+  }
+  .fui-FluentProvider .app-shell .phone-section-bar .mobile-menu {
+    display: inline-flex;
+    margin: 0;
+  }
+  .app-shell .phone-section-name {
+    overflow: hidden;
+    color: var(--cx-ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+/* Narrowest phones: the app name needs the room more than the logo. */
+@media (max-width: 359px) {
+  .app-shell .workspace-header .phone-brand-mark {
+    display: none;
+  }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   Page,
@@ -9,7 +9,7 @@ import type {
   StudioVersion,
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
-import { Button, Input, Label, MessageBar, Select } from "./ui";
+import { Button, Input, Label, MessageBar, Modal, Select } from "./ui";
 import TechnicalDetails from "./technical-details";
 import WebChat, { type WebChatTransport } from "./web-chat";
 
@@ -34,6 +34,9 @@ export default function SandboxWorkflowTest({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [authorizing, setAuthorizing] = useState(false);
+  const authorizeTitle = useId();
+  const authorizeDescription = useId();
   const transport = useMemo<WebChatTransport>(
     () => ({
       start: (binding, id, locale) =>
@@ -60,7 +63,9 @@ export default function SandboxWorkflowTest({
   }, [client, application]);
   const path = (runId: string) =>
     `/connect/apps/${application}/integrations/${integration}/sandbox-workflows/${version}/${runId}`;
-  async function send(source?: SandboxWorkflowRequest) {
+  // settled runs in the same update that clears busy, so a dialog closed by
+  // it hands focus back to an opener that is already enabled again.
+  async function send(source?: SandboxWorkflowRequest, settled?: () => void) {
     if (busy || !editable || !version) return;
     const runId = run || crypto.randomUUID().replaceAll("-", "");
     setRun(runId);
@@ -75,6 +80,7 @@ export default function SandboxWorkflowTest({
     } catch {
       setFailed(true);
     } finally {
+      settled?.();
       setBusy(false);
     }
   }
@@ -254,24 +260,7 @@ export default function SandboxWorkflowTest({
           {canExecute && (
             <Button
               disabled={!editable || busy}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    ui(
-                      "Send one real request to this provider’s test API? It may change external test data. No Production grant is created.",
-                    ),
-                  )
-                )
-                  return;
-                void send({
-                  operation: "execute",
-                  operation_id: operationId(),
-                  revision: view.revision,
-                  confirmed: true,
-                  invocation_id: view.pending!.invocation_id,
-                  input_digest: view.pending!.input_digest,
-                });
-              }}
+              onClick={() => setAuthorizing(true)}
             >
               {ui("Authorize this real Sandbox action")}
             </Button>
@@ -287,6 +276,62 @@ export default function SandboxWorkflowTest({
             "Workflow result unavailable. Check this run without sending again before authorizing another action.",
           )}
         </MessageBar>
+      )}
+      {authorizing && view?.pending && (
+        <Modal
+          busy={busy}
+          onClose={() => setAuthorizing(false)}
+          aria-labelledby={authorizeTitle}
+          aria-describedby={authorizeDescription}
+          className="publish-dialog"
+        >
+          <h2 id={authorizeTitle}>
+            {ui("Authorize this real Sandbox action")}
+          </h2>
+          <MessageBar intent="warning" id={authorizeDescription}>
+            {ui(
+              "Send one real request to this provider’s test API? It may change external test data. No Production grant is created.",
+            )}
+          </MessageBar>
+          <dl className="publish-summary">
+            <div>
+              <dt>{ui("Action")}</dt>
+              <dd>
+                <code>{view.pending.capability_id}</code>
+              </dd>
+            </div>
+          </dl>
+          <div className="dialog-actions">
+            <Button
+              className="secondary"
+              disabled={busy}
+              onClick={() => setAuthorizing(false)}
+            >
+              {ui("Cancel")}
+            </Button>
+            <Button
+              className="primary"
+              disabled={busy || !editable}
+              onClick={() => {
+                const pending = view.pending!;
+                // Stay open in the busy state until the request settles.
+                void send(
+                  {
+                    operation: "execute",
+                    operation_id: operationId(),
+                    revision: view.revision,
+                    confirmed: true,
+                    invocation_id: pending.invocation_id,
+                    input_digest: pending.input_digest,
+                  },
+                  () => setAuthorizing(false),
+                );
+              }}
+            >
+              {ui("Authorize and send")}
+            </Button>
+          </div>
+        </Modal>
       )}
     </section>
   );
