@@ -63,7 +63,9 @@ export default function SandboxWorkflowTest({
   }, [client, application]);
   const path = (runId: string) =>
     `/connect/apps/${application}/integrations/${integration}/sandbox-workflows/${version}/${runId}`;
-  async function send(source?: SandboxWorkflowRequest) {
+  // settled runs in the same update that clears busy, so a dialog closed by
+  // it hands focus back to an opener that is already enabled again.
+  async function send(source?: SandboxWorkflowRequest, settled?: () => void) {
     if (busy || !editable || !version) return;
     const runId = run || crypto.randomUUID().replaceAll("-", "");
     setRun(runId);
@@ -78,6 +80,7 @@ export default function SandboxWorkflowTest({
     } catch {
       setFailed(true);
     } finally {
+      settled?.();
       setBusy(false);
     }
   }
@@ -311,15 +314,18 @@ export default function SandboxWorkflowTest({
               disabled={busy || !editable}
               onClick={() => {
                 const pending = view.pending!;
-                setAuthorizing(false);
-                void send({
-                  operation: "execute",
-                  operation_id: operationId(),
-                  revision: view.revision,
-                  confirmed: true,
-                  invocation_id: pending.invocation_id,
-                  input_digest: pending.input_digest,
-                });
+                // Stay open in the busy state until the request settles.
+                void send(
+                  {
+                    operation: "execute",
+                    operation_id: operationId(),
+                    revision: view.revision,
+                    confirmed: true,
+                    invocation_id: pending.invocation_id,
+                    input_digest: pending.input_digest,
+                  },
+                  () => setAuthorizing(false),
+                );
               }}
             >
               {ui("Authorize and send")}

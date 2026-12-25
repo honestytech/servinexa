@@ -158,7 +158,17 @@ describe("real Sandbox workflow consent", () => {
     fireEvent.click(
       authorize().getByRole("button", { name: "Authorize and send" }),
     );
+    // The dialog stays open, busy, until the request settles.
+    expect(
+      screen.getByRole("dialog", {
+        name: "Authorize this real Sandbox action",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Authorize and send" }),
+    ).toBeDisabled();
     await screen.findByText("second");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const executions = () =>
       request.mock.calls.filter(
         ([, source]) => source?.operation === "execute",

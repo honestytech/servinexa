@@ -40,10 +40,12 @@
 .operator-page {
   --cx-control: 44px;
 }
-/* Touch screens and phone-width layouts keep 44px targets. */
+/* Touch screens and phone-width layouts keep 44px targets. Dialogs render in
+   a portal outside .app-shell, so they opt in on their own. */
 @media (pointer: coarse), (max-width: 600px) {
   .app-shell,
-  .operator-page {
+  .operator-page,
+  .console-dialog {
     --cx-control: 44px;
   }
 }
