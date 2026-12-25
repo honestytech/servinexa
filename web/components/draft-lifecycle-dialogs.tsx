@@ -119,6 +119,7 @@ export function SaveDraftDialog({
         {ui("Draft name")}
         <Input
           value={title}
+          placeholder={ui("Name your draft")}
           maxLength={120}
           onChange={(event) => onTitleChange(event.target.value)}
         />

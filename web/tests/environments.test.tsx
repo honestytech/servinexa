@@ -7,6 +7,7 @@ import {
 import Dashboard from "../components/dashboard";
 import { fixtureMenu } from "./fixtures";
 import { render } from "./render";
+import { setDraftTitle } from "./draft-title";
 
 vi.mock("../components/experience-canvas", () => ({
   default: ({
@@ -306,10 +307,7 @@ describe("canonical sandbox and production workspace", () => {
         });
       }
       navigate("Menu Studio");
-      if (kind === "draft title")
-        fireEvent.change(screen.getByLabelText("Draft title"), {
-          target: { value: "An unsaved title" },
-        });
+      if (kind === "draft title") setDraftTitle("An unsaved title");
       fireEvent.click(
         screen.getByLabelText("Saved drafts", {
           selector: "summary",

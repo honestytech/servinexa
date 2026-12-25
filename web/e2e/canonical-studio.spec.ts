@@ -821,10 +821,15 @@ async function showCanvasTools(page: Page) {
     await toggle.click();
 }
 async function save(page: Page) {
-  await page
-    .getByLabel("Draft title", { exact: true })
-    .fill("Experience draft");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Save menu draft",
+    exact: true,
+  });
+  await dialog
+    .getByRole("textbox", { name: "Draft name", exact: true })
+    .fill("Experience draft");
+  await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(
     page.getByRole("listitem", {
       name: "Draft saved. Nothing has been published.",
@@ -3403,9 +3408,6 @@ test("drawing and removing canvas connections validates incomplete work before s
   await expect(
     page.getByRole("button", { name: "Simulator", exact: true }),
   ).toBeEnabled();
-  await page
-    .getByLabel("Draft title", { exact: true })
-    .fill("Canvas connections");
   await expect(
     page.getByRole("button", { name: "Save draft", exact: true }),
   ).toBeEnabled();
