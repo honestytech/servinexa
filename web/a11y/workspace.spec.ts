@@ -810,8 +810,11 @@ test("Versions / Audit wraps full records and keeps history actions safe on narr
   page.once("dialog", dialog => dialog.accept());
   await restore.click();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(historical.nodes.entry.title);
-  await expect(page.getByRole("textbox", { name: "Draft title", exact: true })).toHaveValue("Restored version 1");
   await expect(page.getByText(/Version 1 restored into your local draft against current version 2/)).toBeVisible();
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const saveDialog = page.getByRole("dialog", { name: "Save menu draft", exact: true });
+  await expect(saveDialog.getByRole("textbox", { name: "Draft name", exact: true })).toHaveValue("Restored version 1");
+  await saveDialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(mutations).toEqual([]);
 });
 
@@ -1146,8 +1149,10 @@ test("node friendly names appear on the canvas while technical IDs survive draft
   await expect(title).toHaveValue(originalTitle);
   await page.locator(".simulator-panel").getByRole("button", { name: "Start preview", exact: true }).click();
   await expect(page.getByRole("region", { name: "Simulated USSD response" })).not.toContainText("Currency selector");
-  await page.getByRole("textbox", { name: "Draft title", exact: true }).fill("Named nodes");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const saveDialog = page.getByRole("dialog", { name: "Save menu draft", exact: true });
+  await saveDialog.getByRole("textbox", { name: "Draft name", exact: true }).fill("Named nodes");
+  await saveDialog.getByRole("button", { name: "Save draft", exact: true }).click();
   const savedDraft = page.getByRole("combobox", { name: "Select saved draft", exact: true });
   await expect(savedDraft).toHaveValue("named-draft");
   await name.fill("Temporary label");
