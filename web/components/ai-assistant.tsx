@@ -68,20 +68,23 @@ export default function AiAssistant({
 }) {
   const { t: ui, number: uiNumber } = useLocale();
   return (
-    <div className="ai-grid">
-      <section className="ai-main">
-        <div className="ai-intro">
-          <span className="ai-icon">
-            <Sparkles size={25} />
-          </span>
-          <div>
-            <h2>{ui("Your intent, a reviewed proposal.")}</h2>
-            <p>
-              {ui(
-                "AI works against your current menu. Nothing is applied or published without your decision.",
-              )}
-            </p>
-          </div>
+    <div className="ai-grid ai-console">
+      <div className="ai-status">
+        <div className="catalogue-note ai-credits" role="status">
+          <ShieldCheck size={16} />
+          <p>
+            <strong>
+              {uiNumber(identity.ai_credits ?? 0)} {ui(" AI credits available")}
+            </strong>{" "}
+            {ui(
+              " · Credits are reserved before calls and settled against reported token usage. Uncertain usage remains reserved for operator reconciliation. ",
+            )}
+            {identity.ai_provider === "openai"
+              ? ui(
+                  "OpenAI receives your menu and instructions; no KYC documents or credentials are sent.",
+                )
+              : ui("The selected provider is private Ollama.")}
+          </p>
           <StatusBadge
             className="model-badge"
             status={
@@ -99,36 +102,22 @@ export default function AiAssistant({
               : ui("AI unavailable · not configured")}
           </StatusBadge>
         </div>
-        <div className="catalogue-note" role="status">
-          <ShieldCheck size={18} />
-          <p>
-            <strong>
-              {uiNumber(identity.ai_credits ?? 0)} {ui(" AI credits available")}
-            </strong>{" "}
-            {ui(
-              " · Credits are reserved before calls and settled against reported token usage. Uncertain usage remains reserved for operator reconciliation. ",
-            )}
-            {identity.ai_provider === "openai"
-              ? ui(
-                  "OpenAI receives your menu and instructions; no KYC documents or credentials are sent.",
-                )
-              : ui("The selected provider is private Ollama.")}
-          </p>
+      </div>
+      {!identity.ai_configured && (
+        <MessageBar className="alert warning" role="status">
+          {ui(
+            "AI unavailable. Configure OpenAI or a running Ollama model on the backend. No simulated AI response is provided.",
+          )}
+        </MessageBar>
+      )}
+      {!editable && (
+        <div className="read-only">
+          {ui(
+            "Read-only access: explanations are available when AI is configured; generating and applying proposals requires write permission.",
+          )}
         </div>
-        {!identity.ai_configured && (
-          <MessageBar className="alert warning" role="status">
-            {ui(
-              "AI unavailable. Configure OpenAI or a running Ollama model on the backend. No simulated AI response is provided.",
-            )}
-          </MessageBar>
-        )}
-        {!editable && (
-          <div className="read-only">
-            {ui(
-              "Read-only access: explanations are available when AI is configured; generating and applying proposals requires write permission.",
-            )}
-          </div>
-        )}
+      )}
+      <section className="ai-main">
         <Card as="section" className="card ai-compose">
           <div className="card-heading">
             <h2>
@@ -184,6 +173,42 @@ export default function AiAssistant({
             </p>
           )}
         </Card>
+        <Card as="section" className="card ai-explain">
+          <div className="card-heading">
+            <h2>
+              <CircleHelp size={19} /> {ui(" Understand your configuration")}
+            </h2>
+          </div>
+          <Label>
+            {ui("Question")}
+            <Textarea
+              rows={3}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              placeholder={ui("Ask a question about the current menu…")}
+              disabled={!!busy || !identity.ai_configured}
+            />
+          </Label>
+          <Button
+            className="secondary"
+            disabled={!!busy || !identity.ai_configured || !question.trim()}
+            onClick={explain}
+          >
+            {busy === "explain" ? (
+              <LoaderCircle className="spin" size={16} />
+            ) : (
+              <CircleHelp size={16} />
+            )}{" "}
+            {ui(" Explain menu")}
+          </Button>
+          {answer && (
+            <div className="ai-answer exact-text" aria-live="polite">
+              {answer}
+            </div>
+          )}
+        </Card>
+      </section>
+      <div className="ai-side">
         {proposal && (
           <Card as="section" className="card proposal-card">
             <div className="card-heading">
@@ -277,85 +302,69 @@ export default function AiAssistant({
             </div>
           </Card>
         )}
-        <Card as="section" className="card ai-explain">
-          <div className="card-heading">
-            <h2>
-              <CircleHelp size={19} /> {ui(" Understand your configuration")}
-            </h2>
-          </div>
-          <Label>
-            {ui("Question")}
-            <Textarea
-              rows={3}
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder={ui("Ask a question about the current menu…")}
-              disabled={!!busy || !identity.ai_configured}
-            />
-          </Label>
-          <Button
-            className="secondary"
-            disabled={!!busy || !identity.ai_configured || !question.trim()}
-            onClick={explain}
-          >
-            {busy === "explain" ? (
-              <LoaderCircle className="spin" size={16} />
-            ) : (
-              <CircleHelp size={16} />
-            )}{" "}
-            {ui(" Explain menu")}
-          </Button>
-          {answer && (
-            <div className="ai-answer exact-text" aria-live="polite">
-              {answer}
+        {!proposal && (
+          <Card as="section" className="card proposal-card proposal-empty">
+            <div className="card-heading">
+              <h2>{ui("Proposal")}</h2>
+              <Badge className="pill">{ui("Nothing applied")}</Badge>
             </div>
-          )}
+            <div className="empty-state">
+              <strong>{ui("No proposal yet")}</strong>
+              <p>
+                {ui(
+                  "Describe a change to see the exact before-and-after values here. Nothing is applied until you review it.",
+                )}
+              </p>
+            </div>
+          </Card>
+        )}
+        <Card as="aside" className="ai-guide card">
+          <span className="eyebrow">{ui("A DELIBERATE WORKFLOW")}</span>
+          <h2>{ui("You stay in control.")}</h2>
+          {[
+            [
+              "01",
+              ui("Describe"),
+              ui(
+                "Tell the assistant your intended change using natural language.",
+              ),
+            ],
+            [
+              "02",
+              ui("Compare"),
+              ui("Inspect exact before-and-after values and graph validation."),
+            ],
+            [
+              "03",
+              ui("Apply locally"),
+              ui("Only your reviewed proposal changes the working copy."),
+            ],
+            [
+              "04",
+              ui("Save & publish"),
+              ui(
+                "Save a draft. Publication requires explicit confirmation from the workspace’s developer account.",
+              ),
+            ],
+          ].map(([number, title, detail]) => (
+            <div className="guide-step" key={number}>
+              <span>{number}</span>
+              <div>
+                <strong>{title}</strong>
+                <p>{detail}</p>
+              </div>
+            </div>
+          ))}
+          <div className="guide-note">
+            <ShieldCheck size={20} />
+            <p>
+              {ui(
+                "All configured menu text stays exactly as received until you explicitly edit or apply a reviewed change.",
+              )}
+            </p>
+          </div>
         </Card>
-      </section>
-      <Card as="aside" className="ai-guide card">
-        <span className="eyebrow">{ui("A DELIBERATE WORKFLOW")}</span>
-        <h2>{ui("You stay in control.")}</h2>
-        {[
-          [
-            "01",
-            ui("Describe"),
-            ui(
-              "Tell the assistant your intended change using natural language.",
-            ),
-          ],
-          [
-            "02",
-            ui("Compare"),
-            ui("Inspect exact before-and-after values and graph validation."),
-          ],
-          [
-            "03",
-            ui("Apply locally"),
-            ui("Only your reviewed proposal changes the working copy."),
-          ],
-          [
-            "04",
-            ui("Save & publish"),
-            ui("Save a draft. Publication requires explicit confirmation from the workspace’s developer account."),
-          ],
-        ].map(([number, title, detail]) => (
-          <div className="guide-step" key={number}>
-            <span>{number}</span>
-            <div>
-              <strong>{title}</strong>
-              <p>{detail}</p>
-            </div>
-          </div>
-        ))}
-        <div className="guide-note">
-          <ShieldCheck size={20} />
-          <p>
-            {ui(
-              "All configured menu text stays exactly as received until you explicitly edit or apply a reviewed change.",
-            )}
-          </p>
-        </div>
-      </Card>
+      </div>
     </div>
   );
 }
