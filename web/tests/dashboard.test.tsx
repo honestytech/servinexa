@@ -620,6 +620,10 @@ describe("authenticated dashboard workflows", () => {
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.queryByLabelText("Confirm publication", { selector: "button" })).toBeNull();
     expect(dialog.getByRole("button", { name: "Reload live menu" })).toBeEnabled();
+    // A fresh Publish dialog starts without the earlier conflict.
+    fireEvent.click(dialog.getByLabelText("Cancel", { selector: "button" }));
+    fireEvent.click(screen.getByLabelText("Publish", { selector: "button" }));
+    expect(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" })).toBeEnabled();
   });
   it("requests outbox retry only after explicit admin confirmation", async () => {
     const fetchMock = mockBackend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

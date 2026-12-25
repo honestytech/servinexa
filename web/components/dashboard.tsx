@@ -542,6 +542,7 @@ export default function Dashboard({
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
+    setPublishConflict(false);
     setSaveDraftOpen(false);
     setDraftToDelete(null);
     setBaseVersion(0);
@@ -857,6 +858,7 @@ export default function Dashboard({
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
+    setPublishConflict(false);
     setSaveDraftOpen(false);
     setDraftToDelete(null);
     setBusy(null);
@@ -1140,6 +1142,7 @@ export default function Dashboard({
   async function publish() {
     if (!api || !menu || !publishable || issues.length || hasJsonErrors) return;
     setPublishConflict(false);
+    const generation = session.current;
     await action("publish", async () => {
       if (canonical && experience) requireApiInputs(experience);
       let result: Publication;
@@ -1164,8 +1167,13 @@ export default function Dashboard({
                 "PUT",
               );
       } catch (failure) {
-        // Someone published first: offer to reload the live menu.
-        if (failure instanceof ApiError && failure.status === 409)
+        // Someone published first: offer to reload the live menu (unless the
+        // session or workspace changed while the request was in flight).
+        if (
+          failure instanceof ApiError &&
+          failure.status === 409 &&
+          generation === session.current
+        )
           setPublishConflict(true);
         throw failure;
       }
@@ -2053,6 +2061,7 @@ export default function Dashboard({
                     }
                     onClick={() => {
                       setError("");
+                      setPublishConflict(false);
                       setPublishOpen(true);
                     }}
                   >
