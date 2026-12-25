@@ -82,6 +82,37 @@
   border-color: #e5e7eb;
   border-radius: 6px;
 }
+/* Approved canvas (FlowSettings, Variables): one ruled row per variable,
+   name and type beside the initial value and its actions, when the
+   drawer has room. The full 26.25rem drawer leaves about 24.75rem for
+   this container; a 390px phone leaves at most about 22.9rem, with or
+   without reserved scrollbar space, so 24rem keeps phones stacked. */
+.flow-settings-drawer .shared-variables {
+  container: shared-variables / inline-size;
+}
+@container shared-variables (min-width: 24rem) {
+  .flow-settings-drawer .flow-settings-section .shared-variable-row {
+    grid-template-columns: minmax(7rem, 2fr) minmax(0, 3fr);
+    align-items: center;
+    gap: 8px;
+    padding: 6px 2px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: transparent;
+  }
+  .fui-FluentProvider
+    .flow-settings-drawer
+    .shared-variable-row
+    > .shared-variable-label {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 2px 6px;
+  }
+  .flow-settings-drawer .shared-variable-label .fui-Badge {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
 
 /* ---------- Pill tabs (both panels) ---------- */
 .flow-settings-drawer .flow-settings-tabs,

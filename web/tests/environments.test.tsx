@@ -7,6 +7,7 @@ import {
 import Dashboard from "../components/dashboard";
 import { fixtureMenu } from "./fixtures";
 import { render } from "./render";
+import { setDraftTitle } from "./draft-title";
 
 vi.mock("../components/experience-canvas", () => ({
   default: ({
@@ -120,10 +121,12 @@ function backend({
     if (path === "/billing/config")
       data = { configured: false, collection_enabled: false };
     else if (path === "/studio/sandbox-usage") data = null;
-    else if (path === "/platform/me") data = {
-      tenant_id: tenant, role,
-      ...(native ? { native_ussd_configured: true } : {}),
-    };
+    else if (path === "/platform/me")
+      data = {
+        tenant_id: tenant,
+        role,
+        ...(native ? { native_ussd_configured: true } : {}),
+      };
     else if (path === "/platform/onboarding")
       data = {
         profile: { name: "Synthetic customer" },
@@ -164,8 +167,7 @@ function backend({
           status: 422,
         });
       data = { status: "EXPERIENCE_VALID" };
-    }
-    else if (path === `/studio/apps/${appId}/drafts`) {
+    } else if (path === `/studio/apps/${appId}/drafts`) {
       data =
         method === "POST"
           ? {
@@ -306,10 +308,9 @@ describe("canonical sandbox and production workspace", () => {
         });
       }
       navigate("Menu Studio");
-      if (kind === "draft title")
-        fireEvent.change(screen.getByLabelText("Draft title"), {
-          target: { value: "An unsaved title" },
-        });
+      // A name typed in the Save draft dialog and cancelled stays in page
+      // state, so it still counts as an unsaved change.
+      if (kind === "draft title") setDraftTitle("An unsaved title");
       fireEvent.click(
         screen.getByLabelText("Saved drafts", {
           selector: "summary",
@@ -339,7 +340,9 @@ describe("canonical sandbox and production workspace", () => {
         name: "Validate and save draft",
       });
       await waitFor(() =>
-        expect(dialog.getByLabelText("Draft title")).toHaveValue(sourceMenu.name),
+        expect(dialog.getByLabelText("Draft title")).toHaveValue(
+          sourceMenu.name,
+        ),
       );
       expect(save).toBeDisabled();
       fireEvent.click(dialog.getByRole("checkbox"));
@@ -369,59 +372,107 @@ describe("canonical sandbox and production workspace", () => {
       .closest("article")!;
     expect(within(published).getByText("1")).toBeVisible();
     expect(
-      within(screen.getByRole("navigation", { name: "Main navigation" }))
-        .getByRole("button", { name: "Menu Studio" }),
+      within(
+        screen.getByRole("navigation", { name: "Main navigation" }),
+      ).getByRole("button", { name: "Menu Studio" }),
     ).toBeEnabled();
   });
-  it.each([false, true])("shows native candidate controls only for explicit API capability, never Production simulation (%s)", async (native) => {
-    const fetcher = backend({ native });
-    await login();
-    fireEvent.change(screen.getByRole("combobox", { name: "Environment" }), {
-      target: { value: "production" },
-    });
-    fireEvent.click(await screen.findByRole("button", {
-      name: "Open workspace for Legacy production",
-    }));
-    await screen.findByRole("navigation", { name: "Main navigation" });
-    await waitFor(() => expect(
-      screen.getByRole("button", { name: "Refresh data" }),
-    ).toBeEnabled());
-    navigate("Connections");
-    const heading = screen.queryByRole("heading", {
-      name: "Native USSD · release candidate",
-    });
-    if (native) expect(heading).toBeVisible();
-    else expect(heading).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Start USSD session" })).not.toBeInTheDocument();
-    expect(fetcher.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
-  });
+  it.each([false, true])(
+    "shows native candidate controls only for explicit API capability, never Production simulation (%s)",
+    async (native) => {
+      const fetcher = backend({ native });
+      await login();
+      fireEvent.change(screen.getByRole("combobox", { name: "Environment" }), {
+        target: { value: "production" },
+      });
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Open workspace for Legacy production",
+        }),
+      );
+      await screen.findByRole("navigation", { name: "Main navigation" });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Refresh data" }),
+        ).toBeEnabled(),
+      );
+      navigate("Connections");
+      const heading = screen.queryByRole("heading", {
+        name: "Native USSD · release candidate",
+      });
+      if (native) expect(heading).toBeVisible();
+      else expect(heading).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Start USSD session" }),
+      ).not.toBeInTheDocument();
+      expect(
+        fetcher.mock.calls.filter(([, init]) => init.method === "POST"),
+      ).toHaveLength(0);
+    },
+  );
   it("clears stale channel choices and offers independent retry after complete-history loading fails", async () => {
-    const fetcher = backend({native: true});
+    const fetcher = backend({ native: true });
     const original = fetcher.getMockImplementation()!;
     let fail = true;
     fetcher.mockImplementation(async (url, init) => {
       const request = new URL(url, "https://fixture.invalid");
       if (request.pathname.endsWith(`/studio/apps/${productionId}/versions`)) {
         const offset = Number(request.searchParams.get("offset") ?? 0);
-        if (offset === 50 && fail) return new Response(JSON.stringify({error: "HISTORY_UNAVAILABLE"}), {status: 503});
-        const items = offset === 50 ? [{...published, application_id: productionId}] :
-          Array.from({length: 50}, (_, index) => ({...published, application_id: productionId,
-            id: index.toString(16).padStart(32, "0"), version: 51 - index}));
-        return new Response(JSON.stringify({items, offset, limit: 50, total: 51}));
+        if (offset === 50 && fail)
+          return new Response(
+            JSON.stringify({ error: "HISTORY_UNAVAILABLE" }),
+            { status: 503 },
+          );
+        const items =
+          offset === 50
+            ? [{ ...published, application_id: productionId }]
+            : Array.from({ length: 50 }, (_, index) => ({
+                ...published,
+                application_id: productionId,
+                id: index.toString(16).padStart(32, "0"),
+                version: 51 - index,
+              }));
+        return new Response(
+          JSON.stringify({ items, offset, limit: 50, total: 51 }),
+        );
       }
       return original(url, init);
     });
     await login();
-    fireEvent.change(screen.getByRole("combobox", {name: "Environment"}), {target: {value: "production"}});
-    fireEvent.click(await screen.findByRole("button", {name: "Open workspace for Legacy production"}));
-    await waitFor(() => expect(screen.getByRole("button", {name: "Refresh data"})).toBeEnabled());
+    fireEvent.change(screen.getByRole("combobox", { name: "Environment" }), {
+      target: { value: "production" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open workspace for Legacy production",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Refresh data" }),
+      ).toBeEnabled(),
+    );
     navigate("Connections");
-    expect(await screen.findByText("Complete publication history is unavailable. Channel choices have been cleared.")).toBeVisible();
-    expect(screen.queryByRole("option", {name: "Published version 51"})).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Complete publication history is unavailable. Channel choices have been cleared.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: "Published version 51" }),
+    ).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", {name: "Retry complete publication history"}));
-    await screen.findByRole("option", {name: "Published version 51"});
-    expect(screen.queryByText("Complete publication history is unavailable. Channel choices have been cleared.")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Retry complete publication history",
+      }),
+    );
+    await screen.findByRole("option", { name: "Published version 51" });
+    expect(
+      screen.queryByText(
+        "Complete publication history is unavailable. Channel choices have been cleared.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps a dirty canvas intact when inspecting workspace billing and Sandbox limits", async () => {
@@ -572,6 +623,11 @@ describe("canonical sandbox and production workspace", () => {
     expect(
       within(dialog).getByText(/Nothing is published or activated/),
     ).toBeVisible();
+    // The description is the always-visible warning, not the collapsed
+    // "What is copied" details.
+    expect(dialog).toHaveAccessibleDescription(
+      /^Nothing is published or activated/,
+    );
     fireEvent.change(within(dialog).getByLabelText("Promotion reason"), {
       target: { value: "Reviewed synthetic version" },
     });
@@ -649,9 +705,7 @@ describe("canonical sandbox and production workspace", () => {
     expect(
       screen.queryByRole("heading", { name: "Channel providers" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("textbox", { name: "Search APIs" }),
-    ).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Search APIs" })).toBeVisible();
     expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
     expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
@@ -733,7 +787,9 @@ describe("canonical sandbox and production workspace", () => {
         fetcher.mock.calls
           .filter(([, init]) => init.method === "POST")
           .map(([url]) => url),
-      ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`]);
+      ).toEqual([
+        `/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`,
+      ]);
       if (code === "PRODUCTION_VERIFICATION_REQUIRED") {
         fireEvent.click(
           within(error).getByRole("button", { name: "Production access" }),

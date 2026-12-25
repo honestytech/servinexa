@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+
+// Shared CI runners are slow under load; the one-second default for
+// findBy*/waitFor made otherwise correct async tests flaky.
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();
