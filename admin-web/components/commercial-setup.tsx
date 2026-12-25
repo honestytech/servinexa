@@ -255,6 +255,7 @@ function ScopedCommercialSetup({
   return (
     <Card
       as="section"
+      id={role === "operator" ? "operator-commercial" : undefined}
       className={`card ${styles.panel}`}
       aria-label={l("Commercial onboarding", "Configuration commerciale")}
     >

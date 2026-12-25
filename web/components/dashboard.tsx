@@ -282,7 +282,8 @@ export default function Dashboard({
     document.addEventListener("keydown", open);
     return () => document.removeEventListener("keydown", open);
   }, [paletteAvailable]);
-  const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile } = navigation;
+  const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile, isPhone } =
+    navigation;
   const studio = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
@@ -1353,22 +1354,24 @@ export default function Dashboard({
                 )
               : t.subtitle}
           </p>
-          <div className="login-visual" aria-hidden="true">
-            <div className="visual-ring ring-one" />
-            <div className="visual-ring ring-two" />
-            <div className="visual-center">
+          <ul className="login-visual">
+            <li className="visual-ring ring-one" aria-hidden="true" />
+            <li className="visual-ring ring-two" aria-hidden="true" />
+            <li className="visual-center" aria-hidden="true">
               <Network size={58} />
-            </div>
-            <div className="visual-chip chip-one">
-              <GitBranch size={18} /> {ui(" Visual design")}
-            </div>
-            <div className="visual-chip chip-two">
-              <Sparkles size={18} /> {ui(" Reviewed intelligence")}
-            </div>
-            <div className="visual-chip chip-three">
-              <ShieldCheck size={18} /> {ui(" Explicit publishing")}
-            </div>
-          </div>
+            </li>
+            <li className="visual-chip chip-one">
+              <GitBranch size={18} aria-hidden="true" /> {ui(" Visual design")}
+            </li>
+            <li className="visual-chip chip-two">
+              <Sparkles size={18} aria-hidden="true" />{" "}
+              {ui(" Reviewed intelligence")}
+            </li>
+            <li className="visual-chip chip-three">
+              <ShieldCheck size={18} aria-hidden="true" />{" "}
+              {ui(" Explicit publishing")}
+            </li>
+          </ul>
           <div className="login-foot">
             {ui("Built for meaningful conversations. Designed for clarity.")}
           </div>
@@ -1685,15 +1688,20 @@ export default function Dashboard({
       >
         <header className="topbar workspace-header">
           <div className="workspace-header-content">
-            <Button
-              className="icon-button mobile-menu"
-              aria-label={ui("Open navigation")}
-              aria-expanded={mobileOpen}
-              aria-controls="workspace-navigation"
-              onClick={() => setMobileOpen(true)}
-            >
-              <MenuIcon size={22} />
-            </Button>
+            {!isPhone && (
+              <Button
+                className="icon-button mobile-menu"
+                aria-label={ui("Open navigation")}
+                aria-expanded={mobileOpen}
+                aria-controls="workspace-navigation"
+                onClick={() => setMobileOpen(true)}
+              >
+                <MenuIcon size={22} />
+              </Button>
+            )}
+            <span className="phone-brand-mark" aria-hidden="true">
+              <ServinexaMark size={24} />
+            </span>
             <section
               className="selected-app-bar"
               aria-label={ui("Selected app workspace")}
@@ -1856,6 +1864,22 @@ export default function Dashboard({
             )}
           </section>
         )}
+        {isPhone && (
+          <div className="phone-section-bar">
+            <Button
+              className="icon-button mobile-menu"
+              aria-label={ui("Open navigation")}
+              aria-expanded={mobileOpen}
+              aria-controls="workspace-navigation"
+              onClick={() => setMobileOpen(true)}
+            >
+              <MenuIcon size={20} />
+            </Button>
+            <span className="phone-section-name" aria-hidden="true">
+              {t[page]}
+            </span>
+          </div>
+        )}
         <main
           id="main-content"
           tabIndex={-1}
@@ -1904,7 +1928,7 @@ export default function Dashboard({
             {page !== "integrations" && (
               <Button
                 className="secondary"
-                iconOnly={page === "studio" && modernStudio}
+                iconOnly
                 disabled={!!busy || dataLoading}
                 onClick={() => api && action("refresh", () => refreshData(api))}
               >
@@ -1984,37 +2008,8 @@ export default function Dashboard({
                   )}
                 </div>
                 <div className="toolbar-actions">
-                  <Label className="studio-draft-title">
-                    <span className={modernStudio ? "sr-only" : undefined}>
-                      {ui("Draft title")}
-                    </span>
-                    <Input
-                      aria-label={ui("Draft title")}
-                      value={draftTitle}
-                      onChange={(event) => setDraftTitle(event.target.value)}
-                      disabled={!editable || !!busy}
-                      placeholder={ui("Name your draft")}
-                    />
-                  </Label>
-                  <Button
-                    lang={language}
-                    className={modernStudio ? "primary" : "secondary"}
-                    iconOnly={modernStudio}
-                    disabled={
-                      !editable ||
-                      !!busy ||
-                      !draftTitle.trim() ||
-                      !!issues.length ||
-                      hasJsonErrors
-                    }
-                    onClick={saveDraft}
-                  >
-                    <Save size={15} />
-                    {t.save}
-                  </Button>
                   {api instanceof ControlWorkspace && experience && (
                     <Button
-                      iconOnly={modernStudio}
                       className="secondary"
                       disabled={!!busy || hasJsonErrors}
                       onClick={() =>
@@ -2035,7 +2030,7 @@ export default function Dashboard({
                     environment === "sandbox" && (
                       <Button
                         type="button"
-                        iconOnly={modernStudio}
+                        className="secondary"
                         icon={<Network size={17} />}
                         disabled={canvasEditing}
                         onClick={() => setRealApiOpen(true)}
@@ -2045,8 +2040,21 @@ export default function Dashboard({
                     )}
                   <DialogButton
                     lang={language}
-                    className={modernStudio ? "secondary" : "primary"}
-                    iconOnly={modernStudio}
+                    className="secondary"
+                    disabled={
+                      !editable || !!busy || !!issues.length || hasJsonErrors
+                    }
+                    onClick={() => {
+                      setError("");
+                      setSaveDraftOpen(true);
+                    }}
+                  >
+                    <Save size={15} />
+                    {t.save}
+                  </DialogButton>
+                  <DialogButton
+                    lang={language}
+                    className="primary"
                     title={
                       !publishable
                         ? ui(
@@ -2624,7 +2632,11 @@ export default function Dashboard({
                               appId={application.id}
                               editable={publishable && !busy}
                             />
-                            <Card as="section" className="card">
+                          </>
+                        )}
+                        <div className="testing-tools">
+                          {page === "integrations" && (
+                            <Card as="section" className="card testing-tool">
                               <h2>{ui("Phone simulator")}</h2>
                               <p>{ui(sandboxScope)}</p>
                               <Button
@@ -2638,19 +2650,19 @@ export default function Dashboard({
                                 {ui("Open phone simulator")}
                               </Button>
                             </Card>
-                          </>
-                        )}
-                        {experience && (
-                          <Payments
-                            client={api.control}
-                            onActivityChange={setPaymentActivity}
-                            appId={application.id}
-                            admin={
-                              identity?.role === "admin" && editable && !busy
-                            }
-                            active={paymentSurfaceVisible}
-                          />
-                        )}
+                          )}
+                          {experience && (
+                            <Payments
+                              client={api.control}
+                              onActivityChange={setPaymentActivity}
+                              appId={application.id}
+                              admin={
+                                identity?.role === "admin" && editable && !busy
+                              }
+                              active={paymentSurfaceVisible}
+                            />
+                          )}
+                        </div>
                       </>
                     )
                   ) : (
@@ -2774,7 +2786,7 @@ export default function Dashboard({
             />
           )}
           {page === "history" && (
-            <div className="history-stack">
+            <div className="history-stack versions-stack">
               <SavedDraftHistory
                 api={api}
                 drafts={drafts}

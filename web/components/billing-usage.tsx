@@ -23,9 +23,12 @@ import SettlementDetails from "./settlement-details";
 export default function BillingUsageView({
   api,
   tenant,
+  id,
 }: {
   api: JsonApi;
   tenant: string;
+  /** Anchor for in-page section navigation (operator console). */
+  id?: string;
 }) {
   const { t, language, date } = useLocale();
   const { current, kind, offset, refresh, selectKind, previous, next } =
@@ -36,6 +39,7 @@ export default function BillingUsageView({
   return (
     <Card
       as="section"
+      id={id}
       className={`card ${styles.view}`}
       aria-label={t("Billing & usage")}
     >
