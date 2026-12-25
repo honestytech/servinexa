@@ -2605,7 +2605,11 @@ export default function Dashboard({
                               appId={application.id}
                               editable={publishable && !busy}
                             />
-                            <Card as="section" className="card">
+                          </>
+                        )}
+                        <div className="testing-tools">
+                          {page === "integrations" && (
+                            <Card as="section" className="card testing-tool">
                               <h2>{ui("Phone simulator")}</h2>
                               <p>{ui(sandboxScope)}</p>
                               <Button
@@ -2619,19 +2623,19 @@ export default function Dashboard({
                                 {ui("Open phone simulator")}
                               </Button>
                             </Card>
-                          </>
-                        )}
-                        {experience && (
-                          <Payments
-                            client={api.control}
-                            onActivityChange={setPaymentActivity}
-                            appId={application.id}
-                            admin={
-                              identity?.role === "admin" && editable && !busy
-                            }
-                            active={paymentSurfaceVisible}
-                          />
-                        )}
+                          )}
+                          {experience && (
+                            <Payments
+                              client={api.control}
+                              onActivityChange={setPaymentActivity}
+                              appId={application.id}
+                              admin={
+                                identity?.role === "admin" && editable && !busy
+                              }
+                              active={paymentSurfaceVisible}
+                            />
+                          )}
+                        </div>
                       </>
                     )
                   ) : (
