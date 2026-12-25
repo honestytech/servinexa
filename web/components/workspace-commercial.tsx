@@ -23,7 +23,7 @@ export default function WorkspaceCommercial({
 }) {
   const { t } = useLocale();
   const content = (
-    <div className="history-stack">
+    <div className="history-stack billing-stack">
       <CommercialReview
         key={"offers-" + tenant}
         api={client}
