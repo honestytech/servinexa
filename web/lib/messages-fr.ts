@@ -2242,4 +2242,5 @@ export const frenchMessages: Record<string, string> = {
   API: "API",
   "Your apps and menus are safe. Try again in a moment.":
     "Vos applications et vos menus sont intacts. Réessayez dans un instant.",
+  "Drop a Studio file here": "Déposez un fichier Studio ici",
 };
