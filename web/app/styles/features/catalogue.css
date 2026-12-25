@@ -364,3 +364,14 @@
   gap: 12px;
   margin: 25px 0;
 }
+/* Apps could not load (approved canvas): the empty-state panel in red. */
+.catalogue-shell .catalogue-empty.catalogue-error {
+  border: 1px solid #fecaca;
+}
+.catalogue-shell .catalogue-error .empty-app-icon {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.catalogue-error .fui-Button {
+  margin-inline: auto;
+}

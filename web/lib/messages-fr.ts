@@ -2219,4 +2219,6 @@ export const frenchMessages: Record<string, string> = {
   Updated: "Mise à jour",
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
+  "Your apps and menus are safe. Try again in a moment.":
+    "Vos applications et vos menus sont intacts. Réessayez dans un instant.",
 };

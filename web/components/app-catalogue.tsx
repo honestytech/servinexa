@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Smartphone,
+  TriangleAlert,
   X,
   ShieldCheck,
 } from "lucide-react";
@@ -729,15 +730,33 @@ export default function AppCatalogue({
               {ui(error)}
             </MessageBar>
           )}
-          {loadError && (
+          {loadError && apps !== null && (
             <MessageBar className="alert error" role="alert">
               {ui("Apps could not load. ")}
               {ui(loadError)}
-              {apps !== null &&
-                ui(" Any visible cards are from the last successful response.")}
+              {ui(" Any visible cards are from the last successful response.")}
             </MessageBar>
           )}
-          {!loading && !loadError && visibleApps?.length === 0 ? (
+          {loadError && apps === null ? (
+            <div className="catalogue-empty catalogue-error" role="alert">
+              <span className="empty-app-icon">
+                <TriangleAlert size={24} />
+              </span>
+              <h2>{ui("Apps could not load.")}</h2>
+              <p>
+                {ui(loadError)}{" "}
+                {ui("Your apps and menus are safe. Try again in a moment.")}
+              </p>
+              <Button
+                className="primary"
+                icon={<RefreshCw />}
+                disabled={loading}
+                onClick={() => void load(++generation.current)}
+              >
+                {ui("Try again")}
+              </Button>
+            </div>
+          ) : !loading && !loadError && visibleApps?.length === 0 ? (
             <div className="catalogue-empty">
               <span className="empty-app-icon">
                 <Layers size={28} />
