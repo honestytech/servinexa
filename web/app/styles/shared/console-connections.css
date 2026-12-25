@@ -20,9 +20,6 @@
 .app-shell main .api-workspace-search {
   font-size: 0;
 }
-.app-shell main .api-workspace-search .fui-Input {
-  font-size: 0.875rem;
-}
 .app-shell main .api-workspace-toolbar .api-workspace-actions {
   gap: 6px;
 }
@@ -273,7 +270,6 @@
   .fui-FluentProvider .app-shell main .api-workspace .fui-Select__select {
     min-height: 0;
     height: 100%;
-    font-size: 0.8125rem;
   }
   .fui-FluentProvider
     .app-shell
