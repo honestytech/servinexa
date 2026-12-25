@@ -206,12 +206,13 @@
   font-weight: 500;
 }
 
-/* Compact controls with a mouse (touch keeps 44 px): 2rem, so they grow
+/* Studio only (Admin keeps 44 px, DESIGN.md). Compact controls with a
+   mouse (touch keeps 44 px): 2rem, so they grow
    with enlarged text. Fields keep 16 px text everywhere for readability
    (a11y text-spacing check). */
 @media (pointer: fine) and (min-width: 601px) {
   .fui-FluentProvider
-    :is(.app-shell, .operator-page)
+    .app-shell
     main
     :not(.console-overview)
     > .card
@@ -220,7 +221,7 @@
     height: auto;
   }
   .fui-FluentProvider
-    :is(.app-shell, .operator-page)
+    .app-shell
     main
     :not(.console-overview)
     > .card
@@ -230,7 +231,7 @@
     padding-block: 0;
   }
   .fui-FluentProvider
-    :is(.app-shell, .operator-page)
+    .app-shell
     main
     :not(.console-overview)
     > .card
