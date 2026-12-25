@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { LoaderCircle, Rocket, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, LoaderCircle, Rocket, ShieldCheck, X } from "lucide-react";
 import type { ApplicationPromotion, StudioAudit } from "@servinexa/contracts";
 import {
   ApiError,
@@ -93,7 +93,9 @@ export default function PromoteVersion({
         disabled={!admin || disabled || busy}
         title={
           !admin
-            ? t("Production promotion requires this workspace’s developer account.")
+            ? t(
+                "Production promotion requires this workspace’s developer account.",
+              )
             : undefined
         }
         aria-label={t("Promote to production: version {0}", {
@@ -116,22 +118,34 @@ export default function PromoteVersion({
         >
           <form onSubmit={promote}>
             <h2 id={titleId}>{t("Promote to production")}</h2>
-            <p>{t("Sandbox version {0}", { 0: number(version.version) })}</p>
-            <p id={descriptionId}>
-              {t(
-                "Copies only this immutable version’s definition, capability contracts and canvas into a production draft. Bindings, integrations, credentials, sessions, customer data and approvals are not copied.",
-              )}
+            <p className="promote-path">
+              <span className="promote-chip sandbox">
+                {t("Sandbox v{0}", { 0: number(version.version) })}
+              </span>
+              <ArrowRight size={14} aria-hidden="true" />
+              <span className="sr-only"> {t("to")} </span>
+              <span className="promote-chip production">
+                {t("Production draft")}
+              </span>
             </p>
             <p>
               {t(
                 "Nothing is published or activated. Current business verification, separate Servinexa approval and production channel permissions remain required. Your current canvas stays unchanged.",
               )}
             </p>
-            <p>
-              {t(
-                "Workspace verification is reused, not repeated for each promotion. Complete provider onboarding directly with your channel provider.",
-              )}
-            </p>
+            <details className="promote-details">
+              <summary>{t("What is copied")}</summary>
+              <p id={descriptionId}>
+                {t(
+                  "Copies only this immutable version’s definition, capability contracts and canvas into a production draft. Bindings, integrations, credentials, sessions, customer data and approvals are not copied.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Workspace verification is reused, not repeated for each promotion. Complete provider onboarding directly with your channel provider.",
+                )}
+              </p>
+            </details>
             <Label>
               {t("Promotion reason")}
               <Textarea

@@ -2219,4 +2219,10 @@ export const frenchMessages: Record<string, string> = {
   Updated: "Mise à jour",
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
+  "Sandbox version {0} to a production draft":
+    "Version Sandbox {0} vers un brouillon de production",
+  "Sandbox v{0}": "Sandbox v{0}",
+  "Production draft": "Brouillon de production",
+  "What is copied": "Ce qui est copié",
+  to: "vers",
 };
