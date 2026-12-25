@@ -1084,12 +1084,13 @@ it("preserves compatible menu navigation and a single outgoing route, and protec
 it("requires confirmation for an existing node type change and applies compatible unsaved edits as one document update", () => {
   const original = fixture();
   const onApply = vi.fn();
+  const onClose = vi.fn();
   const view = render(
     <CanvasStepEditor
       document={original}
       id="currency"
       onApply={onApply}
-      onClose={() => {}}
+      onClose={onClose}
     />,
   );
   fireEvent.change(screen.getByLabelText("Step name"), {
@@ -1101,9 +1102,26 @@ it("requires confirmation for an existing node type change and applies compatibl
   fireEvent.change(screen.getByLabelText("Node type"), {
     target: { value: "collect" },
   });
+  const confirmation = screen.getByRole("dialog", {
+    name: "Change node type?",
+  });
+  expect(confirmation).toHaveTextContent("Choose a currency");
+  expect(confirmation).toHaveTextContent("MenuNew typeCollect an answer");
+  // Escape in the confirmation keeps the current type and the editor open.
+  fireEvent.keyDown(
+    within(confirmation).getByRole("button", { name: "Keep current type" }),
+    {
+      key: "Escape",
+    },
+  );
+  expect(onClose).not.toHaveBeenCalled();
   expect(
-    screen.getByRole("group", { name: "Confirm node type change" }),
-  ).toBeVisible();
+    screen.queryByRole("dialog", { name: "Change node type?" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Node type")).toHaveValue("menu");
+  fireEvent.change(screen.getByLabelText("Node type"), {
+    target: { value: "collect" },
+  });
   expect(screen.getByRole("button", { name: "Apply step" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Keep current type" }));
   expect(screen.getByLabelText("Node type")).toHaveValue("menu");
@@ -1758,4 +1776,134 @@ it("keeps legacy scalar output creation available but requires explicit conversi
     outputs: { message: variable },
   });
   expect(changed.navigation).toEqual({ history_return: false });
+});
+
+it("asks before closing the step editor with unapplied edits", () => {
+  const onClose = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Step name"), {
+    target: { value: "Choose a currency" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Close step editor" }));
+  const confirmation = screen.getByRole("dialog", {
+    name: "Discard unapplied changes?",
+  });
+  fireEvent.click(
+    within(confirmation).getByRole("button", { name: "Keep editing" }),
+  );
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Step name")).toHaveValue("Choose a currency");
+  fireEvent.keyDown(screen.getByLabelText("Step name"), { key: "Escape" });
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Discard unapplied changes?" }),
+    ).getByRole("button", { name: "Discard changes" }),
+  );
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+it("asks before closing with invalid configuration JSON or unapplied routing", () => {
+  const discard = () =>
+    screen.queryByRole("dialog", { name: "Discard unapplied changes?" });
+  const onClose = vi.fn();
+  const json = render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Step configuration"), {
+    target: { value: "{ not json" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(discard()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  json.unmount();
+  render(
+    <CanvasStepEditor
+      document={fixture("api-directed-process.mock")}
+      id="decide"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Next step for accepted"), {
+    target: { value: "review" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(discard()).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("asks before closing with a typed but unset choice variable value", () => {
+  const onClose = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  // A clean second choice must not clear the first choice's staged value.
+  const first = within(screen.getByRole("group", { name: "Choice 1" }));
+  fireEvent.click(first.getByText("Set variables on selection"));
+  fireEvent.change(first.getByRole("combobox", { name: "Variable" }), {
+    target: { value: "currency" },
+  });
+  fireEvent.change(first.getByRole("textbox", { name: "Value" }), {
+    target: { value: "USD" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.getByRole("dialog", { name: "Discard unapplied changes?" }),
+  ).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("closes every step type without asking when nothing was edited", () => {
+  const documents = [
+    fixture(),
+    fixture("service-request.mock"),
+    fixture("api-directed-process.mock"),
+    changeCanvasStepType(fixture(), "currency", "decision"),
+  ];
+  const kinds = new Set<string>();
+  for (const document of documents)
+    for (const [id, node] of Object.entries(canvasDefinition(document).nodes)) {
+      kinds.add(node.type);
+      const onClose = vi.fn();
+      const view = render(
+        <CanvasStepEditor
+          document={document}
+          id={id}
+          onApply={() => {}}
+          onClose={onClose}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onClose, id).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByRole("dialog", { name: "Discard unapplied changes?" }),
+      ).toBeNull();
+      view.unmount();
+    }
+  expect([...kinds].sort()).toEqual([
+    "action",
+    "collect",
+    "decision",
+    "end",
+    "menu",
+  ]);
 });

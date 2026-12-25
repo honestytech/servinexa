@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import Dashboard from "../components/dashboard";
 import { validateMenu, type Application, type Identity, type MenuConfig } from "../lib/menu";
 import { fixtureMenu } from "./fixtures";
+import { draftTitle, setDraftTitle } from "./draft-title";
 
 vi.mock("../components/menu-graph", () => ({
   default: ({ menu }: { menu: MenuConfig }) => <div aria-label="Test graph fixture">{Object.keys(menu.nodes).join(", ")}</div>,
@@ -120,7 +121,7 @@ describe("customer-owned application workspace", () => {
     try {
       render(<Dashboard />); await login(); await openApp(); navigate("Menu Studio");
       fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved first-app text" } });
-      fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "First draft" } });
+      setDraftTitle("First draft");
       fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
       const simulator = within(screen.getByRole("dialog", { name: "Simulator" }));
       fireEvent.click(simulator.getByLabelText("Start preview", { selector: "button" }));
@@ -141,7 +142,7 @@ describe("customer-owned application workspace", () => {
       expect(screen.getByText(/Paused app · New real sessions are disabled/)).toBeInTheDocument();
       navigate("Menu Studio");
       expect(screen.getByLabelText("Title")).toHaveValue("Exact entry for second  \n");
-      expect(screen.getByLabelText("Draft title")).toHaveValue("");
+      expect(draftTitle()).toBe("");
       expect(screen.queryByRole("dialog", { name: "Simulator" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
       expect(within(screen.getByRole("dialog", { name: "Simulator" })).getByText("Ready to test")).toBeInTheDocument();
