@@ -161,6 +161,29 @@ describe("customer-owned application workspace", () => {
     expect(screen.getByRole("heading", { name: "Apps" })).toHaveFocus();
     expect(document.querySelector(".catalogue-skeleton")).toBeNull();
   });
+  it("leaves focus where the user moved it when a catalogue retry succeeds", async () => {
+    const base = backend().getMockImplementation()!;
+    let fail = true;
+    let release = () => {};
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/apps") && (init.method || "GET") === "GET") {
+        if (fail) return new Response('{"error":"Fixture catalogue down"}', { status: 500 });
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return base(url, init);
+    }));
+    render(<Dashboard />);
+    fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
+    fireEvent.click(screen.getByLabelText("Connect workspace", { selector: "button" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    fail = false;
+    retry.focus(); fireEvent.click(retry);
+    const search = screen.getByRole("searchbox", { name: "Search apps" });
+    search.focus();
+    await act(async () => release());
+    await screen.findByRole("button", { name: "Open workspace for App first" });
+    expect(search).toHaveFocus();
+  });
   it("confirms unsaved edits before switching and resets app-local draft, simulator and AI state", async () => {
     const fetchMock = backend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     try {

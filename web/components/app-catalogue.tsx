@@ -540,7 +540,11 @@ export default function AppCatalogue({
     setRetrying(false);
     // Recovered: the panel is gone, so move focus to what replaced it. A
     // repeated failure keeps the same panel and button focused.
-    if (!loadError) resultHeading.current?.focus({ preventScroll: true });
+    // Only when focus went down with the removed button: if the user has
+    // moved on (for example into Search apps), leave their focus alone.
+    const active = window.document.activeElement;
+    if (!loadError && (!active || active === window.document.body))
+      resultHeading.current?.focus({ preventScroll: true });
   }, [retrying, loading, loadError]);
   useEffect(() => {
     const current = ++generation.current;
