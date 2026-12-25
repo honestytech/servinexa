@@ -146,3 +146,77 @@
     display: block;
   }
 }
+
+/* Proposal changes as a table (approved canvas, StateAIProposal): Field ·
+   Before · After, red and green value cells, when the panel has room. The
+   per-cell BEFORE / PROPOSED labels stay for screen readers. */
+.app-shell .ai-console .diff-list {
+  container: ai-diff / inline-size;
+  margin: 0;
+}
+.app-shell .ai-console .diff-header {
+  display: none;
+}
+@container ai-diff (min-width: 30rem) {
+  .app-shell .ai-console .diff-header,
+  .app-shell .ai-console .diff-item {
+    display: grid;
+    grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr);
+    gap: 6px;
+    align-items: center;
+  }
+  .app-shell .ai-console .diff-header {
+    padding: 0 0 4px;
+    border-bottom: 1px solid var(--cx-border);
+    color: var(--cx-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .app-shell .ai-console .diff-item {
+    margin: 0;
+    padding: 4px 0;
+    border: 0;
+    border-bottom: 1px solid var(--cx-border-soft);
+    border-radius: 0;
+  }
+  .app-shell .ai-console .diff-item h3 {
+    padding: 0;
+    background: transparent;
+    color: var(--cx-ink);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  .app-shell .ai-console .diff-columns {
+    display: contents;
+  }
+  .app-shell .ai-console .diff-columns > div {
+    padding: 4px 8px;
+    border-radius: 4px;
+  }
+  .app-shell .ai-console .diff-columns > div:first-child {
+    background: #fef2f2;
+  }
+  .app-shell .ai-console .diff-columns > div:last-child {
+    background: #ecfdf5;
+  }
+  .app-shell .ai-console .diff-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .app-shell .ai-console .diff-columns pre {
+    margin: 0;
+    font-size: 0.75rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .app-shell .ai-console .diff-columns > div:first-child pre {
+    color: #991b1b;
+  }
+  .app-shell .ai-console .diff-columns > div:last-child pre {
+    color: #065f46;
+  }
+}

@@ -2223,4 +2223,7 @@ export const frenchMessages: Record<string, string> = {
   "No proposal pending": "Aucune proposition en attente",
   "Describe a change to see the exact before-and-after values here. Nothing is applied until you review it.":
     "Décrivez une modification pour voir ici les valeurs exactes avant et après. Rien n’est appliqué avant votre vérification.",
+  Field: "Champ",
+  Before: "Avant",
+  After: "Après",
 };
