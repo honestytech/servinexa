@@ -215,6 +215,11 @@
 /* Versions / Audit: saved drafts across the top; published versions and the
    audit trail side by side on wide screens (the audit table needs room for
    its event IDs). */
+/* Each card measures its own width, so history.css's narrow-table rules
+   (history-records container queries) apply to a half-width card too. */
+.app-shell main .versions-stack > .card {
+  container: history-records / inline-size;
+}
 @media (min-width: 1600px) {
   .app-shell main .versions-stack {
     display: grid;
