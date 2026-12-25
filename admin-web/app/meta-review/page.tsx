@@ -120,7 +120,13 @@ export default function MetaReviewPage() {
           </MessageBar>
         )}
         {!session ? (
-          <Card>
+          <Card className={styles.login}>
+            <span className={styles.chip}>
+              {text(
+                "Synthetic review sandbox",
+                "Bac à sable d’examen synthétique",
+              )}
+            </span>
             <h2>
               {text(
                 "Dedicated reviewer login",
