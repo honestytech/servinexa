@@ -3071,9 +3071,11 @@ export default function Dashboard({
           environment={canonical ? environment : undefined}
           steps={(() => {
             try {
-              return experience
-                ? Object.keys(canvasDefinition(experience).nodes).length
-                : undefined;
+              if (!experience) return undefined;
+              // Same readiness gate as publish(): a missing required API
+              // input omits the "no issues" row instead of claiming success.
+              if (canonical) requireApiInputs(experience);
+              return Object.keys(canvasDefinition(experience).nodes).length;
             } catch {
               return undefined;
             }
