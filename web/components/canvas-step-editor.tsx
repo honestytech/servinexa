@@ -265,6 +265,14 @@ export default function CanvasStepEditor({
     action: "API action",
     end: "End session",
   };
+  // Header chip (approved canvas): MENU, COLLECT, DECISION, API, END.
+  const chipLabels: Record<ExperienceNode["type"], string> = {
+    menu: "Menu",
+    collect: "Collect",
+    decision: "Decision",
+    action: "API",
+    end: "End",
+  };
   function keepCurrentType() {
     setPendingType(null);
     setError("");
@@ -329,7 +337,17 @@ export default function CanvasStepEditor({
       }}
     >
       <header>
-        <h3>{t("Edit step")}</h3>
+        <h3 className="canvas-step-title">
+          <span className={`step-type-chip step-type-chip--${node.type}`}>
+            {t(chipLabels[node.type])}
+          </span>
+          <span>
+            {t("Edit step")}
+            <span aria-hidden="true"> · </span>
+            <span className="sr-only">: </span>
+            <span className="canvas-step-id">{id}</span>
+          </span>
+        </h3>
         <div className="canvas-step-header-actions">
           <Button
             type="button"
@@ -498,6 +516,15 @@ export default function CanvasStepEditor({
             hidden={tab !== "content"}
           >
             <Label>
+              {t("Step name")}
+              <Input
+                aria-label={t("Step name")}
+                value={name}
+                maxLength={120}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </Label>
+            <Label>
               {t("Node type")}
               <Select
                 id={`${editorId}-type`}
@@ -545,15 +572,6 @@ export default function CanvasStepEditor({
                 {t("Configure an API in Connections to use an API action.")}
               </p>
             )}
-            <Label>
-              {t("Step name")}
-              <Input
-                aria-label={t("Step name")}
-                value={name}
-                maxLength={120}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Label>
             {"message" in node && (
               <Label>
                 {t("Step message")}

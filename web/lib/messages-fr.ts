@@ -2237,4 +2237,6 @@ export const frenchMessages: Record<string, string> = {
     "Cette étape contient des modifications non appliquées. Fermer l’éditeur les abandonne.",
   "Keep editing": "Continuer la modification",
   "Discard changes": "Abandonner les modifications",
+  Collect: "Collecte",
+  API: "API",
 };
