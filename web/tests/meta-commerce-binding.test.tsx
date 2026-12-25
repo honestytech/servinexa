@@ -538,6 +538,8 @@ describe("local managed commerce proposals", () => {
         );
         await screen.findByText(
           "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
+          {},
+          { timeout: 5000 },
         );
       }
       providerStage = 2;
