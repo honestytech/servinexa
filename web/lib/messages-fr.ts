@@ -2249,4 +2249,7 @@ export const frenchMessages: Record<string, string> = {
   "Production draft": "Brouillon de production",
   "What is copied": "Ce qui est copié",
   to: "vers",
+  Field: "Champ",
+  Before: "Avant",
+  After: "Après",
 };

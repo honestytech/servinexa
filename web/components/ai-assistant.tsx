@@ -253,16 +253,23 @@ export default function AiAssistant({
               aria-label={ui("Proposed field changes")}
               tabIndex={0}
             >
+              {!!changes.length && (
+                <div className="diff-header" aria-hidden="true">
+                  <span>{ui("Field")}</span>
+                  <span>{ui("Before")}</span>
+                  <span>{ui("After")}</span>
+                </div>
+              )}
               {changes.map((change) => (
                 <div className="diff-item" key={change.field}>
                   <h3>{change.field || "menu"}</h3>
                   <div className="diff-columns">
                     <div>
-                      <span>{ui("BEFORE")}</span>
+                      <span className="diff-label">{ui("BEFORE")}</span>
                       <pre>{printable(change.before)}</pre>
                     </div>
                     <div>
-                      <span>{ui("PROPOSED")}</span>
+                      <span className="diff-label">{ui("PROPOSED")}</span>
                       <pre>{printable(change.after)}</pre>
                     </div>
                   </div>
