@@ -1886,7 +1886,7 @@ export default function Dashboard({
             {page !== "integrations" && (
               <Button
                 className="secondary"
-                iconOnly={page === "studio" && modernStudio}
+                iconOnly
                 disabled={!!busy || dataLoading}
                 onClick={() => api && action("refresh", () => refreshData(api))}
               >
@@ -2755,7 +2755,7 @@ export default function Dashboard({
             />
           )}
           {page === "history" && (
-            <div className="history-stack">
+            <div className="history-stack versions-stack">
               <SavedDraftHistory
                 api={api}
                 drafts={drafts}

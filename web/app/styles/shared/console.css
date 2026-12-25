@@ -451,6 +451,16 @@
   }
 }
 
+/* Page heading: the Refresh action is an icon button at the control size;
+   it grows with the text size (200% zoom keeps the icon inside). */
+.fui-FluentProvider .app-shell .page-heading button.action-button--icon {
+  inline-size: max(var(--cx-control), 2rem);
+  min-inline-size: max(var(--cx-control), 2rem);
+  max-inline-size: none;
+  block-size: max(var(--cx-control), 2rem);
+  min-block-size: max(var(--cx-control), 2rem);
+}
+
 /* ---------- Sandbox / availability strip ---------- */
 .app-shell .app-availability-notice {
   display: flex;
