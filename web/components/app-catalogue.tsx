@@ -803,6 +803,17 @@ export default function AppCatalogue({
                   ) : null}
                 </span>
               </div>
+              {loading && !listedApps?.length && (
+                <div className="catalogue-skeleton" aria-hidden="true">
+                  {[0, 1, 2, 3].map((row) => (
+                    <div key={row}>
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  ))}
+                </div>
+              )}
               {!!listedApps?.length && (
                 <div className="catalogue-table-scroll">
                   <table>
