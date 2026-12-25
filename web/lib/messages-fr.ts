@@ -2228,4 +2228,5 @@ export const frenchMessages: Record<string, string> = {
   "WhatsApp review": "Examen WhatsApp",
   Commercial: "Commercial",
   "Billing & credits": "Facturation et crédits",
+  "{0} steps · no issues": "{0} étapes · aucun problème",
 };

@@ -52,7 +52,7 @@ import {
 } from "../lib/workspace-recovery";
 import { canvasDefinition } from "../lib/canvas-editing";
 import { loadControlPages } from "../lib/control-pages";
-import { Api, errorMessage } from "../lib/api";
+import { Api, ApiError, errorMessage } from "../lib/api";
 import {
   ControlWorkspace,
   canonicalWorkspace,
@@ -307,6 +307,7 @@ export default function Dashboard({
   const [draftTitle, setDraftTitle] = useState("");
   const [publishOpen, setPublishOpen] = useState(false);
   const [saveDraftOpen, setSaveDraftOpen] = useState(false);
+  const [publishConflict, setPublishConflict] = useState(false);
   const [draftToDelete, setDraftToDelete] = useState<Draft | null>(null);
   const [instruction, setInstruction] = useState("");
   const [question, setQuestion] = useState("");
@@ -542,6 +543,7 @@ export default function Dashboard({
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
+    setPublishConflict(false);
     setSaveDraftOpen(false);
     setDraftToDelete(null);
     setBaseVersion(0);
@@ -857,6 +859,7 @@ export default function Dashboard({
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
+    setPublishConflict(false);
     setSaveDraftOpen(false);
     setDraftToDelete(null);
     setBusy(null);
@@ -1139,27 +1142,42 @@ export default function Dashboard({
   }
   async function publish() {
     if (!api || !menu || !publishable || issues.length || hasJsonErrors) return;
+    setPublishConflict(false);
+    const generation = session.current;
     await action("publish", async () => {
       if (canonical && experience) requireApiInputs(experience);
-      const result =
-        currentDraft && !dirty
-          ? await api.request<Publication>(
-              `/drafts/${encodeURIComponent(currentDraft.id)}/publish`,
-              {
-                ...(currentDraft.revision
-                  ? { revision: currentDraft.revision }
-                  : {}),
-              },
-            )
-          : await api.request<Publication>(
-              "/menu",
-              {
-                version: baseVersion,
-                menu,
-                ...(canonical && experience ? { experience } : {}),
-              },
-              "PUT",
-            );
+      let result: Publication;
+      try {
+        result =
+          currentDraft && !dirty
+            ? await api.request<Publication>(
+                `/drafts/${encodeURIComponent(currentDraft.id)}/publish`,
+                {
+                  ...(currentDraft.revision
+                    ? { revision: currentDraft.revision }
+                    : {}),
+                },
+              )
+            : await api.request<Publication>(
+                "/menu",
+                {
+                  version: baseVersion,
+                  menu,
+                  ...(canonical && experience ? { experience } : {}),
+                },
+                "PUT",
+              );
+      } catch (failure) {
+        // Someone published first: offer to reload the live menu (unless the
+        // session or workspace changed while the request was in flight).
+        if (
+          failure instanceof ApiError &&
+          failure.status === 409 &&
+          generation === session.current
+        )
+          setPublishConflict(true);
+        throw failure;
+      }
       setMenu(result.menu);
       setExperience(result.experience ?? null);
       setGeneric(result.generic ?? false);
@@ -2051,6 +2069,7 @@ export default function Dashboard({
                     }
                     onClick={() => {
                       setError("");
+                      setPublishConflict(false);
                       setPublishOpen(true);
                     }}
                   >
@@ -3079,10 +3098,32 @@ export default function Dashboard({
         <PublishDialog
           canonical={canonical}
           version={baseVersion}
+          appName={application.name}
+          environment={canonical ? environment : undefined}
+          steps={(() => {
+            try {
+              if (!experience) return undefined;
+              // Same readiness gate as publish(): a missing required API
+              // input omits the "no issues" row instead of claiming success.
+              if (canonical) requireApiInputs(experience);
+              return Object.keys(canvasDefinition(experience).nodes).length;
+            } catch {
+              return undefined;
+            }
+          })()}
           draft={currentDraft && !dirty ? currentDraft : null}
           busy={busy === "publish"}
           error={ui(error)}
-          onClose={() => setPublishOpen(false)}
+          conflict={publishConflict}
+          onReload={() => {
+            setPublishOpen(false);
+            setPublishConflict(false);
+            void reloadLive();
+          }}
+          onClose={() => {
+            setPublishOpen(false);
+            setPublishConflict(false);
+          }}
           onConfirm={publish}
         />
       )}
