@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import {
   canonicalJson,
@@ -55,10 +55,14 @@ export default function ApiRouting({
     setOutput(routing?.output ?? "");
     setTargets(routing?.targets ?? {});
   }, [saved]);
-  const staged = canonicalJson(output ? { output, targets } : null, false);
+  const staged =
+    canonicalJson(output ? { output, targets } : null, false) !== saved;
+  const reportDirty = useRef(onDirty);
+  reportDirty.current = onDirty;
   useEffect(() => {
-    onDirty?.(staged !== saved);
-  }, [staged, saved, onDirty]);
+    reportDirty.current?.(staged);
+  }, [staged]);
+  useEffect(() => () => reportDirty.current?.(false), []);
   const schema = cap?.outputs.properties[output];
   const values =
     schema?.type === "string"

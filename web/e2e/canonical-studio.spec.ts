@@ -3052,9 +3052,27 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await expect(
     editor.getByRole("combobox", { name: "API input cursor", exact: true }),
   ).toHaveValue("next_lease_cursor");
+  // Escape from the canvas itself still asks before discarding edits.
+  await editor
+    .getByRole("combobox", { name: "API input cursor", exact: true })
+    .selectOption("empty_cursor");
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("dialog", {
+    name: "Discard unapplied changes?",
+    exact: true,
+  });
+  await discard
+    .getByRole("button", { name: "Keep editing", exact: true })
+    .click();
+  await expect(editor).toBeVisible();
   await editor
     .getByRole("button", { name: "Close step editor", exact: true })
     .click();
+  await discard
+    .getByRole("button", { name: "Discard changes", exact: true })
+    .click();
+  await expect(editor).toHaveCount(0);
   await showCanvasTools(page);
   const grouped = canvas.getByRole("button", {
     name: "Group API calls",

@@ -1846,6 +1846,32 @@ it("asks before closing with invalid configuration JSON or unapplied routing", (
   expect(onClose).not.toHaveBeenCalled();
 });
 
+it("asks before closing with a typed but unset choice variable value", () => {
+  const onClose = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  // A clean second choice must not clear the first choice's staged value.
+  const first = within(screen.getByRole("group", { name: "Choice 1" }));
+  fireEvent.click(first.getByText("Set variables on selection"));
+  fireEvent.change(first.getByRole("combobox", { name: "Variable" }), {
+    target: { value: "currency" },
+  });
+  fireEvent.change(first.getByRole("textbox", { name: "Value" }), {
+    target: { value: "USD" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.getByRole("dialog", { name: "Discard unapplied changes?" }),
+  ).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 it("closes every step type without asking when nothing was edited", () => {
   const documents = [
     fixture(),

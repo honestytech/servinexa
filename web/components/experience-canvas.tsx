@@ -668,6 +668,7 @@ function CanvasDesigner({
   } = useReactFlow<ExperienceCard>();
   const wideToolbar = useStore((state) => state.width >= 1024);
   const root = useRef<HTMLDivElement>(null);
+  const editorClose = useRef<(() => void) | null>(null);
   const [editing, setEditing] = useState<string | null>(startEditing ?? null);
   useEffect(() => {
     onEditingChange(editing !== null);
@@ -1448,7 +1449,9 @@ function CanvasDesigner({
           setTools(false);
           setPalette(false);
           setSearch(false);
-          setEditing(null);
+          // The step editor asks before discarding unapplied edits.
+          if (editing && editorClose.current) editorClose.current();
+          else setEditing(null);
           setContext(null);
           return;
         }
@@ -2443,6 +2446,7 @@ function CanvasDesigner({
               document={documentValue}
               id={editing}
               onApply={onChange}
+              closeRequest={editorClose}
               onClose={() => {
                 setEditing(null);
                 root.current?.focus({ preventScroll: true });
