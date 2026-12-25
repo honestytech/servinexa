@@ -1988,18 +1988,6 @@ export default function Dashboard({
                   )}
                 </div>
                 <div className="toolbar-actions">
-                  <Label className="studio-draft-title">
-                    <span className={modernStudio ? "sr-only" : undefined}>
-                      {ui("Draft title")}
-                    </span>
-                    <Input
-                      aria-label={ui("Draft title")}
-                      value={draftTitle}
-                      onChange={(event) => setDraftTitle(event.target.value)}
-                      disabled={!editable || !!busy}
-                      placeholder={ui("Name your draft")}
-                    />
-                  </Label>
                   {api instanceof ControlWorkspace && experience && (
                     <Button
                       className="secondary"
@@ -2030,21 +2018,20 @@ export default function Dashboard({
                         {ui("Real API testing")}
                       </Button>
                     )}
-                  <Button
+                  <DialogButton
                     lang={language}
                     className="secondary"
                     disabled={
-                      !editable ||
-                      !!busy ||
-                      !draftTitle.trim() ||
-                      !!issues.length ||
-                      hasJsonErrors
+                      !editable || !!busy || !!issues.length || hasJsonErrors
                     }
-                    onClick={saveDraft}
+                    onClick={() => {
+                      setError("");
+                      setSaveDraftOpen(true);
+                    }}
                   >
                     <Save size={15} />
                     {t.save}
-                  </Button>
+                  </DialogButton>
                   <DialogButton
                     lang={language}
                     className="primary"
