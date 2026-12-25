@@ -110,7 +110,7 @@ import Payments from "./payments";
 import ApplicationsActions from "./applications-actions";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
-import AppCatalogue from "./app-catalogue";
+import AppCatalogue, { CatalogueTopbar } from "./app-catalogue";
 import AppSettings from "./app-settings";
 import WorkspaceOverview from "./workspace-overview";
 import ScopedAvailability, {
@@ -1572,6 +1572,24 @@ export default function Dashboard({
         api={api}
         canonical={canonical}
         identity={identity}
+        shellError={error}
+        topbar={(page) => (
+          <CatalogueTopbar
+            identity={identity}
+            current={ui(
+              canonical ? "Production access" : "Business verification",
+            )}
+            role={ui(identity.role === "admin" ? "Developer" : identity.role)}
+            canonical={canonical}
+            environment={environment}
+            onEnvironment={switchEnvironment}
+            busy={!!busy || page.busy}
+            onLogout={() => {
+              if (!page.busy && page.confirmLeave()) void logout();
+            }}
+            accountControl={accountControl}
+          />
+        )}
         onBack={() => {
           setOnboardingOpen(false);
           void api
