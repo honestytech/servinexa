@@ -120,10 +120,12 @@ export default function StudioFileActions({
           <div
             className={`studio-drop-zone${dragging ? " dragging" : ""}`}
             onDragOver={(event) => {
-              if (busy || !event.dataTransfer.types.includes("Files")) return;
+              if (!event.dataTransfer.types.includes("Files")) return;
+              // Always accept file drags so onDrop can stop the browser from
+              // opening the file; while busy the drop is refused visibly.
               event.preventDefault();
-              event.dataTransfer.dropEffect = "copy";
-              setDragging(true);
+              event.dataTransfer.dropEffect = busy ? "none" : "copy";
+              setDragging(!busy);
             }}
             onDragLeave={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget as Node))

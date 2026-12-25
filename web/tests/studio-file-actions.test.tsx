@@ -43,6 +43,28 @@ function upload(
 }
 
 describe("Studio file actions", () => {
+  it("keeps cancelling file drags while an import is pending, refusing the drop", async () => {
+    const { props, rerender } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+    // The parent marks the actions disabled while its import is pending.
+    rerender(<StudioFileActions {...props} disabled />);
+    const zone = window.document.querySelector(".studio-drop-zone")!;
+    const dataTransfer = { types: ["Files"], dropEffect: "copy", files: [] };
+    // Read dropEffect after React's root listener has handled the event.
+    let effect = "";
+    const read = (event: Event) => {
+      effect = (event as DragEvent).dataTransfer!.dropEffect;
+    };
+    window.document.addEventListener("dragover", read);
+    // false means preventDefault ran, so the browser will not open the file.
+    expect(fireEvent.dragOver(zone, { dataTransfer })).toBe(false);
+    window.document.removeEventListener("dragover", read);
+    expect(effect).toBe("none");
+    expect(zone).not.toHaveClass("dragging");
+    expect(fireEvent.drop(zone, { dataTransfer })).toBe(false);
+    expect(props.onImport).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed UTF-8 rather than replacing authored text", async () => {
     const { props } = setup();
     fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
