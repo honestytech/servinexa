@@ -626,6 +626,39 @@ describe("authenticated dashboard workflows", () => {
     fireEvent.click(screen.getByLabelText("Publish", { selector: "button" }));
     expect(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" })).toBeEnabled();
   });
+  it("reloads the live menu from a publish conflict only after consent to discard edits", async () => {
+    const fetchMock = mockBackend({}, { "PUT /menu": { status: 409, data: { error: "stale" } } });
+    render(<Dashboard />); await signIn(); navigate("Menu Studio");
+    const original = (screen.getByLabelText("Title") as HTMLInputElement).value;
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Fixture not lost" } });
+    fireEvent.click(screen.getByLabelText("Publish", { selector: "button" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" }));
+    await screen.findByText(/Version conflict/);
+    const menuReads = () => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/menu") && (init?.method ?? "GET") === "GET").length;
+    const readsBefore = menuReads();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      // Declining the discard prompt keeps the edits and requests nothing.
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reload live menu" }));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText("Title")).toHaveValue("Fixture not lost");
+      expect(menuReads()).toBe(readsBefore);
+      // Accepting reloads the published menu without publishing again.
+      fireEvent.click(screen.getByLabelText("Publish", { selector: "button" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" }));
+      const conflict = within(screen.getByRole("dialog"));
+      await conflict.findByRole("button", { name: "Reload live menu" });
+      confirm.mockReturnValue(true);
+      fireEvent.click(conflict.getByRole("button", { name: "Reload live menu" }));
+      await screen.findByText("Published menu reloaded.");
+      expect(menuReads()).toBe(readsBefore + 1);
+      expect(screen.getByLabelText("Title")).toHaveValue(original);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(mutations(fetchMock).filter(([, init]) => init.method === "PUT")).toHaveLength(2);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it("requests outbox retry only after explicit admin confirmation", async () => {
     const fetchMock = mockBackend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<Dashboard />); await signIn(); navigate("Delivery / Outbox");
