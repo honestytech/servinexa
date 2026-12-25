@@ -11,8 +11,14 @@ export function openSaveDraft() {
   return within(screen.getByRole("dialog", { name: "Save menu draft" }));
 }
 
-/** Reads the working draft title, leaving the dialog closed. */
+/** Reads the working draft title, leaving the dialog closed. Save draft is
+ * disabled only for an unchanged menu with no title, so that reads as "". */
 export function draftTitle(): string {
+  const toolbar = document.querySelector<HTMLElement>(".studio-toolbar");
+  const button = toolbar
+    ? within(toolbar).getByLabelText("Save draft", { selector: "button" })
+    : null;
+  if (button instanceof HTMLButtonElement && button.disabled) return "";
   const dialog = openSaveDraft();
   const value = (dialog.getByLabelText("Draft name") as HTMLInputElement).value;
   fireEvent.click(dialog.getByLabelText("Cancel", { selector: "button" }));
