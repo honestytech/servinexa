@@ -116,6 +116,23 @@ export default function CanvasStepEditor({
         : { ...current, [field]: !valid },
     );
   }, []);
+  // What the editor opened with, to tell whether closing loses edits.
+  let editState: string;
+  try {
+    editState = canonicalJson(
+      { node, name, message, additionalVariables },
+      false,
+    );
+  } catch {
+    // Content that cannot be encoded is treated as an unapplied edit.
+    editState = "unencodable";
+  }
+  const [openedState] = useState(editState);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const requestClose = () => {
+    if (editState !== openedState) setDiscardOpen(true);
+    else onClose();
+  };
   const form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     const editor = form.current?.closest<HTMLElement>(".canvas-step-editor");
@@ -283,7 +300,7 @@ export default function CanvasStepEditor({
         if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.key === "Escape") {
           event.preventDefault();
-          onClose();
+          requestClose();
         }
       }}
     >
@@ -304,7 +321,7 @@ export default function CanvasStepEditor({
             type="button"
             className="icon-button"
             icon={<X />}
-            onClick={onClose}
+            onClick={requestClose}
           >
             {t("Close step editor")}
           </Button>
@@ -406,6 +423,42 @@ export default function CanvasStepEditor({
                   onClick={confirmTypeChange}
                 >
                   {t("Change node type")}
+                </Button>
+              </div>
+            </Modal>
+          )}
+          {discardOpen && (
+            <Modal
+              busy={false}
+              onClose={() => setDiscardOpen(false)}
+              aria-labelledby={`${editorId}-discard-title`}
+              aria-describedby={`${editorId}-discard-description`}
+            >
+              <h2 id={`${editorId}-discard-title`}>
+                {t("Discard unapplied changes?")}
+              </h2>
+              <p id={`${editorId}-discard-description`}>
+                {t(
+                  "This step has edits you have not applied. Closing the editor discards them.",
+                )}
+              </p>
+              <div className="dialog-actions">
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setDiscardOpen(false)}
+                >
+                  {t("Keep editing")}
+                </Button>
+                <Button
+                  type="button"
+                  className="secondary danger"
+                  onClick={() => {
+                    setDiscardOpen(false);
+                    onClose();
+                  }}
+                >
+                  {t("Discard changes")}
                 </Button>
               </div>
             </Modal>
@@ -1045,7 +1098,7 @@ export default function CanvasStepEditor({
             type="button"
             className="secondary"
             icon={<X />}
-            onClick={onClose}
+            onClick={requestClose}
           >
             {t("Cancel")}
           </Button>

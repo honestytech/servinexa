@@ -1773,3 +1773,72 @@ it("keeps legacy scalar output creation available but requires explicit conversi
   });
   expect(changed.navigation).toEqual({ history_return: false });
 });
+
+it("asks before closing the step editor with unapplied edits", () => {
+  const onClose = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={fixture()}
+      id="currency"
+      onApply={() => {}}
+      onClose={onClose}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Step name"), {
+    target: { value: "Choose a currency" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Close step editor" }));
+  const confirmation = screen.getByRole("dialog", {
+    name: "Discard unapplied changes?",
+  });
+  fireEvent.click(
+    within(confirmation).getByRole("button", { name: "Keep editing" }),
+  );
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Step name")).toHaveValue("Choose a currency");
+  fireEvent.keyDown(screen.getByLabelText("Step name"), { key: "Escape" });
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Discard unapplied changes?" }),
+    ).getByRole("button", { name: "Discard changes" }),
+  );
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+it("closes every step type without asking when nothing was edited", () => {
+  const documents = [
+    fixture(),
+    fixture("service-request.mock"),
+    fixture("api-directed-process.mock"),
+    changeCanvasStepType(fixture(), "currency", "decision"),
+  ];
+  const kinds = new Set<string>();
+  for (const document of documents)
+    for (const [id, node] of Object.entries(canvasDefinition(document).nodes)) {
+      kinds.add(node.type);
+      const onClose = vi.fn();
+      const view = render(
+        <CanvasStepEditor
+          document={document}
+          id={id}
+          onApply={() => {}}
+          onClose={onClose}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onClose, id).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByRole("dialog", { name: "Discard unapplied changes?" }),
+      ).toBeNull();
+      view.unmount();
+    }
+  expect([...kinds].sort()).toEqual([
+    "action",
+    "collect",
+    "decision",
+    "end",
+    "menu",
+  ]);
+});
