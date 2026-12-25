@@ -616,6 +616,10 @@ describe("authenticated dashboard workflows", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" }));
     await screen.findByText(/Version conflict/);
     expect(screen.getByLabelText("Title")).toHaveValue("Fixture not lost");
+    // The dialog now offers to reload the live menu instead of confirming again.
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.queryByLabelText("Confirm publication", { selector: "button" })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Reload live menu" })).toBeEnabled();
   });
   it("requests outbox retry only after explicit admin confirmation", async () => {
     const fetchMock = mockBackend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, Rocket, Save, Trash2, X } from "lucide-react";
+import { LoaderCircle, RefreshCw, Rocket, Save, Trash2, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import type { Draft } from "../lib/menu";
 import type { ApplicationEnvironment } from "@servinexa/contracts";
@@ -16,6 +16,8 @@ export function PublishDialog({
   draft,
   busy,
   error,
+  conflict = false,
+  onReload,
   onClose,
   onConfirm,
 }: {
@@ -30,6 +32,9 @@ export function PublishDialog({
   onClose: () => void;
   onConfirm: () => void;
   error: string;
+  /** The base version is no longer current: offer Reload live menu. */
+  conflict?: boolean;
+  onReload?: () => void;
 }) {
   const { t: ui, number: uiNumber } = useLocale();
   return (
@@ -110,14 +115,25 @@ export function PublishDialog({
         >
           {ui("Cancel")}
         </Button>
-        <Button className="primary" disabled={busy} onClick={onConfirm}>
-          {busy ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            <Rocket size={16} />
-          )}{" "}
-          {ui(" Confirm publication")}
-        </Button>
+        {conflict && onReload ? (
+          <Button
+            className="primary"
+            icon={<RefreshCw />}
+            disabled={busy}
+            onClick={onReload}
+          >
+            {ui("Reload live menu")}
+          </Button>
+        ) : (
+          <Button className="primary" disabled={busy} onClick={onConfirm}>
+            {busy ? (
+              <LoaderCircle className="spin" size={16} />
+            ) : (
+              <Rocket size={16} />
+            )}{" "}
+            {ui(" Confirm publication")}
+          </Button>
+        )}
       </div>
     </Modal>
   );
