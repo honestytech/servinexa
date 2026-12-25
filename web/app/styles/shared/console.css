@@ -427,8 +427,81 @@
   .app-shell .workspace-crumb-separator {
     display: none;
   }
+  /* One row, as in the phone mockup: menu, app switcher with the
+     environment pill, search and account. Nothing wraps. */
+  .app-shell .workspace-header {
+    padding-inline: 12px;
+  }
   .app-shell .workspace-header-content {
-    padding-block: var(--space-2);
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding-block: 2px;
+  }
+  .app-shell .workspace-header-content > .action-tooltip-target {
+    display: flex;
+    flex: none;
+  }
+  .fui-FluentProvider .app-shell .workspace-header .mobile-menu {
+    margin: 0;
+  }
+  .app-shell .selected-app-bar {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+  }
+  .app-shell .workspace-header .header-app-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .fui-FluentProvider .app-shell .workspace-header .header-app-title select {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-inline: 6px 24px;
+  }
+  .app-shell .workspace-header .workspace-environment {
+    flex: none;
+  }
+  /* The pill is as wide as its label (Sandbox / Production). */
+  .fui-FluentProvider .app-shell .workspace-environment .fui-Select select {
+    field-sizing: content;
+    width: auto;
+    padding-left: 22px;
+    padding-right: 24px;
+  }
+  .app-shell .workspace-environment .fui-Select::before {
+    left: 10px;
+  }
+  .fui-FluentProvider .app-shell .workspace-environment .fui-Select__icon {
+    right: 4px;
+  }
+  /* The draft/published state stays in the accessibility tree; the pill
+     and the page already show where you are. */
+  .app-shell .workspace-header .workspace-app-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .app-shell .workspace-header .topbar-right {
+    flex: none;
+    gap: 2px;
+    margin-left: 0;
+  }
+  .fui-FluentProvider
+    .app-shell
+    .workspace-header
+    .account-menu
+    .account-menu-toggle {
+    justify-content: center;
+    min-width: 44px;
+    padding: 0;
+  }
+  .app-shell .workspace-header .account-menu-toggle > svg {
+    display: none;
   }
 }
 /* With a mouse on wide screens the bar stays 48px: compact language buttons. */
@@ -1179,6 +1252,18 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+/* Phones: a plain icon button, like the account button beside it. */
+@media (max-width: 600px) {
+  .fui-FluentProvider .app-shell .workspace-header .jump-palette-trigger {
+    border-color: transparent;
+    background: transparent;
+  }
+  .fui-FluentProvider .app-shell .workspace-header .jump-palette-trigger svg {
+    width: 18px;
+    height: 18px;
   }
 }
 
