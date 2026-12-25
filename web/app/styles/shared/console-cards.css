@@ -33,13 +33,22 @@
   margin: 0 12px;
 }
 
-/* Title bar: an explicit .card-heading, or a heading that opens the card. */
+/* Title bar: an explicit .card-heading, a heading that opens the card, or
+   an opening header wrapper (a <header> or a class naming a heading or
+   header, including module-scoped ones). */
 .app-shell
   main
   :not(.console-overview)
   > .card
   > .fui-Card
-  > :is(.card-heading, h2:first-child, h3:first-child) {
+  > :is(
+    .card-heading,
+    h2:first-child,
+    h3:first-child,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  ) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -59,7 +68,12 @@
   :not(.console-overview)
   > .card
   > .fui-Card
-  > .card-heading
+  > :is(
+    .card-heading,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  )
   :is(h2, h3) {
   display: flex;
   align-items: center;
@@ -73,7 +87,12 @@
   :not(.console-overview)
   > .card
   > .fui-Card
-  > .card-heading
+  > :is(
+    .card-heading,
+    header:first-child,
+    [class*="heading" i]:first-child,
+    [class*="header" i]:first-child
+  )
   svg {
   width: 14px;
   height: 14px;
@@ -129,11 +148,25 @@
   padding: 7px 0;
   border-bottom: 1px solid var(--cx-border-soft);
 }
-.app-shell main :not(.console-overview) > .card > .fui-Card > dl > div > dt {
+.app-shell
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"])
+  > div
+  > dt {
   color: var(--cx-muted);
   font-size: 0.8125rem;
 }
-.app-shell main :not(.console-overview) > .card > .fui-Card > dl > div > dd {
+.app-shell
+  main
+  :not(.console-overview)
+  > .card
+  > .fui-Card
+  > dl:not([class*="facts"])
+  > div
+  > dd {
   margin: 0;
   font-weight: 500;
 }
