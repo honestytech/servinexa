@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import type { SandboxWorkflowRequest } from "@servinexa/contracts";
@@ -112,7 +112,6 @@ describe("real Sandbox workflow consent", () => {
         };
       },
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(
       <SandboxWorkflowTest
         client={{ request } as unknown as ControlClient}
@@ -132,21 +131,32 @@ describe("real Sandbox workflow consent", () => {
       target: { value: "synthetic" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue workflow" }));
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Authorize this real Sandbox action",
-      }),
-    );
+    const authorize = () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Authorize this real Sandbox action",
+        }),
+      );
+      return within(
+        screen.getByRole("dialog", {
+          name: "Authorize this real Sandbox action",
+        }),
+      );
+    };
+    await screen.findByRole("button", {
+      name: "Authorize this real Sandbox action",
+    });
+    // Cancelling the authorization dialog sends nothing.
+    let dialog = authorize();
+    expect(dialog.getByText("fixture.first")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(
       request.mock.calls.filter(
         ([, source]) => source?.operation === "execute",
       ),
     ).toHaveLength(0);
-    confirm.mockReturnValue(true);
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "Authorize this real Sandbox action",
-      }),
+      authorize().getByRole("button", { name: "Authorize and send" }),
     );
     await screen.findByText("second");
     const executions = () =>
@@ -174,18 +184,14 @@ describe("real Sandbox workflow consent", () => {
         }),
       ).toBeEnabled(),
     );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Authorize this real Sandbox action",
-      }),
-    );
+    dialog = authorize();
+    expect(dialog.getByText("fixture.second")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Authorize and send" }));
     await screen.findByText("done");
     expect(executions()).toHaveLength(2);
     expect(executions()[1]![1]).toMatchObject({
       invocation_id: "second",
       input_digest: "d".repeat(64),
     });
-    expect(confirm).toHaveBeenCalledTimes(3);
-    confirm.mockRestore();
   });
 });
