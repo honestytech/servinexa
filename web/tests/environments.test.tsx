@@ -7,6 +7,7 @@ import {
 import Dashboard from "../components/dashboard";
 import { fixtureMenu } from "./fixtures";
 import { render } from "./render";
+import { setDraftTitle } from "./draft-title";
 
 vi.mock("../components/experience-canvas", () => ({
   default: ({
@@ -294,9 +295,7 @@ describe("canonical sandbox and production workspace", () => {
         .map(([url]) => url),
     ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/validate`]);
   });
-  // A draft title alone can no longer be typed on an unchanged menu: it is
-  // entered in the Save draft dialog, which needs changes or a title.
-  it.each(["API request"])(
+  it.each(["draft title", "API request"])(
     "requires import consent for unapplied %s edits",
     async (kind) => {
       const fetcher = backend();
@@ -309,6 +308,9 @@ describe("canonical sandbox and production workspace", () => {
         });
       }
       navigate("Menu Studio");
+      // A name typed in the Save draft dialog and cancelled stays in page
+      // state, so it still counts as an unsaved change.
+      if (kind === "draft title") setDraftTitle("An unsaved title");
       fireEvent.click(
         screen.getByLabelText("Saved drafts", {
           selector: "summary",
