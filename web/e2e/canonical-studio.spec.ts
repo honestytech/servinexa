@@ -617,7 +617,11 @@ test("existing nodes change type with confirmation, undo and saved-draft persist
   await expect(
     editor.getByRole("button", { name: "Apply step", exact: true }),
   ).toBeDisabled();
-  await editor
+  const typeChange = page.getByRole("dialog", {
+    name: "Change node type?",
+    exact: true,
+  });
+  await typeChange
     .getByRole("button", { name: "Keep current type", exact: true })
     .click();
   await expect(
@@ -626,9 +630,10 @@ test("existing nodes change type with confirmation, undo and saved-draft persist
   await editor
     .getByRole("combobox", { name: "Node type", exact: true })
     .selectOption("collect");
-  await editor
+  await typeChange
     .getByRole("button", { name: "Change node type", exact: true })
     .click();
+  await expect(typeChange).toHaveCount(0);
   await editor
     .getByRole("combobox", { name: "Save answer to variable", exact: true })
     .selectOption("currency");

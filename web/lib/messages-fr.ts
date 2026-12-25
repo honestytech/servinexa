@@ -2220,4 +2220,7 @@ export const frenchMessages: Record<string, string> = {
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
   "{0} steps · no issues": "{0} étapes · aucun problème",
+  "Change node type?": "Changer le type de nœud ?",
+  "Current type": "Type actuel",
+  "New type": "Nouveau type",
 };

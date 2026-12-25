@@ -1084,12 +1084,13 @@ it("preserves compatible menu navigation and a single outgoing route, and protec
 it("requires confirmation for an existing node type change and applies compatible unsaved edits as one document update", () => {
   const original = fixture();
   const onApply = vi.fn();
+  const onClose = vi.fn();
   const view = render(
     <CanvasStepEditor
       document={original}
       id="currency"
       onApply={onApply}
-      onClose={() => {}}
+      onClose={onClose}
     />,
   );
   fireEvent.change(screen.getByLabelText("Step name"), {
@@ -1101,9 +1102,22 @@ it("requires confirmation for an existing node type change and applies compatibl
   fireEvent.change(screen.getByLabelText("Node type"), {
     target: { value: "collect" },
   });
-  expect(
-    screen.getByRole("group", { name: "Confirm node type change" }),
-  ).toBeVisible();
+  const confirmation = screen.getByRole("dialog", {
+    name: "Change node type?",
+  });
+  expect(confirmation).toHaveTextContent("Choose a currency");
+  expect(confirmation).toHaveTextContent("MenuNew typeCollect an answer");
+  // Escape in the confirmation keeps the current type and the editor open.
+  fireEvent.keyDown(
+    within(confirmation).getByRole("button", { name: "Keep current type" }),
+    {
+      key: "Escape",
+    },
+  );
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Node type"), {
+    target: { value: "collect" },
+  });
   expect(screen.getByRole("button", { name: "Apply step" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Keep current type" }));
   expect(screen.getByLabelText("Node type")).toHaveValue("menu");
