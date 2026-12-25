@@ -623,6 +623,11 @@ describe("canonical sandbox and production workspace", () => {
     expect(
       within(dialog).getByText(/Nothing is published or activated/),
     ).toBeVisible();
+    // The description is the always-visible warning, not the collapsed
+    // "What is copied" details.
+    expect(dialog).toHaveAccessibleDescription(
+      /^Nothing is published or activated/,
+    );
     fireEvent.change(within(dialog).getByLabelText("Promotion reason"), {
       target: { value: "Reviewed synthetic version" },
     });

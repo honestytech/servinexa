@@ -128,14 +128,14 @@ export default function PromoteVersion({
                 {t("Production draft")}
               </span>
             </p>
-            <p>
+            <p id={descriptionId}>
               {t(
                 "Nothing is published or activated. Current business verification, separate Servinexa approval and production channel permissions remain required. Your current canvas stays unchanged.",
               )}
             </p>
             <details className="promote-details">
               <summary>{t("What is copied")}</summary>
-              <p id={descriptionId}>
+              <p>
                 {t(
                   "Copies only this immutable version’s definition, capability contracts and canvas into a production draft. Bindings, integrations, credentials, sessions, customer data and approvals are not copied.",
                 )}
