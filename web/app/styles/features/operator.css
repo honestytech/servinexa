@@ -206,3 +206,92 @@
     justify-content: flex-start;
   }
 }
+
+/* ---------- Console layout (approved canvas: Administration) ----------
+   The Studio's light top bar with a red Administration pill, a compact
+   page heading and the customer queue as a console record table. */
+.operator-page .operator-header {
+  min-height: 48px;
+  padding: 6px 16px;
+  gap: 12px;
+  border-bottom-color: var(--cx-border, #e5e7eb);
+  background: #ffffff;
+}
+.operator-page .operator-brand {
+  padding: 0;
+}
+.operator-page .operator-brand > :first-child {
+  width: 24px;
+  height: 24px;
+}
+.operator-page .operator-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 4px;
+  padding: 2px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.operator-page .operator-context::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #dc2626;
+}
+.operator-page .operator-navigation {
+  gap: 6px;
+}
+.operator-page .operator-content {
+  padding: 20px 24px 32px;
+}
+.operator-page .operator-heading h1 {
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+.operator-page .operator-description {
+  margin-block: 4px 16px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+.operator-page .operator-queue {
+  border-color: var(--cx-border, #e5e7eb);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+}
+.operator-page .operator-queue th {
+  padding: 8px 12px;
+  background: #f9fafb;
+  color: var(--cx-muted, #6b7280);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.operator-page .operator-queue td {
+  padding: 8px 12px;
+  vertical-align: middle;
+  border-top: 1px solid var(--cx-border-soft, #f1f2f4);
+}
+.operator-page .operator-technical summary {
+  min-height: 0;
+}
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    .operator-page
+    :is(.operator-header, .operator-heading, .operator-queue)
+    .fui-Button {
+    min-height: max(var(--cx-control, 32px), 2rem);
+    height: auto;
+    padding-block: 0;
+    font-size: 0.8125rem;
+  }
+  .operator-page .operator-technical summary {
+    min-height: 24px;
+  }
+}

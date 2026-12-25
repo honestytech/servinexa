@@ -687,6 +687,7 @@ export default function OperatorPortal() {
                         <Button
                           icon={<ClipboardCheck />}
                           className="secondary"
+                          aria-label={ui("Review {0}", { 0: customer.name })}
                           disabled={busy}
                           onClick={() =>
                             void run(async () =>
@@ -698,7 +699,7 @@ export default function OperatorPortal() {
                             )
                           }
                         >
-                          {ui("Review {0}", { 0: customer.name })}
+                          {ui("Review")}
                         </Button>
                       </TableCell>
                     </TableRow>
