@@ -2219,4 +2219,9 @@ export const frenchMessages: Record<string, string> = {
   Updated: "Mise à jour",
   Open: "Ouvrir",
   "No app matches “{0}”.": "Aucune application ne correspond à « {0} ».",
+  "Administration sections": "Sections d’administration",
+  Workspaces: "Espaces de travail",
+  "WhatsApp review": "Examen WhatsApp",
+  Commercial: "Commercial",
+  "Billing & credits": "Facturation et crédits",
 };

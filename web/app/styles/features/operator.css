@@ -288,3 +288,108 @@
     min-height: 24px;
   }
 }
+
+/* Section sidebar (approved canvas, Admin boards): Workspaces, the open
+   customer's Production / Commercial / Billing & credits sections, and
+   WhatsApp review. */
+.operator-shell {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  min-height: calc(100dvh - 48px);
+}
+.operator-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--cx-border);
+  background: var(--cx-surface);
+  font-size: 0.8125rem;
+}
+.operator-sections ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.operator-sections :is(button, a) {
+  display: flex;
+  align-items: center;
+  min-height: var(--cx-control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-ink);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.operator-sections a {
+  padding-inline-start: 22px;
+  color: var(--cx-muted);
+}
+.operator-sections :is(button, a):hover {
+  background: #f3f4f6;
+}
+.operator-sections :is(button, a):focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: -2px;
+}
+.operator-sections button[aria-current] {
+  background: var(--cx-brand-soft);
+  color: var(--cx-brand);
+  font-weight: 600;
+}
+.operator-sections button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.operator-shell > .operator-content {
+  width: auto;
+  max-width: 1280px;
+  min-width: 0;
+  margin-inline: 0;
+}
+.onboarding-stack {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+:is(#operator-production, #operator-commercial, #operator-billing) {
+  scroll-margin-top: 16px;
+}
+/* Narrow screens: the sections become a scrolling row above the page. */
+@media (max-width: 900px) {
+  .operator-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .operator-sections {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  /* One scrolling row: the customer's sections sit between the two items. */
+  .operator-sections ul {
+    display: contents;
+  }
+  .operator-sections {
+    border-right: 0;
+    border-bottom: 1px solid var(--cx-border);
+  }
+  .operator-sections :is(button, a) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .operator-sections a {
+    padding-inline-start: 10px;
+  }
+}
+@media (forced-colors: active) {
+  .operator-sections button[aria-current] {
+    outline: 2px solid CanvasText;
+  }
+}

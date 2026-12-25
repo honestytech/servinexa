@@ -1,9 +1,10 @@
 /* Console theme for the Studio workspace (direction C).
-   Loaded last and scoped to .app-shell so the website and Admin keep their
-   own look. Controls are compact (32 px) for fine pointers and grow back to
+   Loaded last and scoped to .app-shell so the website keeps its own look;
+   the Admin console (.operator-page) shares the tokens. Controls are compact (32 px) for fine pointers and grow back to
    44 px touch targets on coarse pointers (see DESIGN.md). */
 
-.app-shell {
+.app-shell,
+.operator-page {
   --cx-bg: #f3f4f6;
   --cx-surface: #ffffff;
   --cx-border: #e5e7eb;
@@ -37,7 +38,8 @@
 }
 /* Touch screens and phone-width layouts keep 44px targets. */
 @media (pointer: coarse), (max-width: 600px) {
-  .app-shell {
+  .app-shell,
+  .operator-page {
     --cx-control: 44px;
   }
 }

@@ -4834,9 +4834,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
   await expect(
     page.getByRole("button", { name: "Record decision", exact: true }),
   ).not.toBeVisible();
-  await page
-    .getByRole("button", { name: "Back to customers", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Workspaces", exact: true }).click();
   await expect(
     page
       .getByRole("table", { name: "Customer verification queue", exact: true })
