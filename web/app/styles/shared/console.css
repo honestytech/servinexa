@@ -433,7 +433,6 @@
     padding-inline: 12px;
   }
   .app-shell .workspace-header-content {
-    flex-wrap: nowrap;
     gap: 6px;
     padding-block: 2px;
   }
@@ -444,8 +443,11 @@
   .fui-FluentProvider .app-shell .workspace-header .mobile-menu {
     margin: 0;
   }
+  /* The switcher keeps a text-relative minimum: at normal text sizes the
+     bar stays one row down to 320 px; with very large text it takes a row
+     of its own instead of overflowing. */
   .app-shell .selected-app-bar {
-    flex: 1 1 0;
+    flex: 1 1 9rem;
     flex-wrap: nowrap;
     gap: 4px;
     min-width: 0;
