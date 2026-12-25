@@ -43,6 +43,8 @@
   height: auto;
   min-height: 0;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .login-page .login-story :is(.visual-ring, .visual-center) {
   display: none;
@@ -91,8 +93,11 @@
 
 /* One column on narrow screens: the brand panel is a compact header. */
 @media (max-width: 900px) {
+  .login-page {
+    grid-template-columns: 1fr;
+  }
   .login-page .login-story {
-    padding: 72px 28px 28px;
+    padding: 96px 28px 28px;
   }
   .login-page .login-story > .brand {
     top: 24px;

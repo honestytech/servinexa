@@ -1335,22 +1335,24 @@ export default function Dashboard({
                 )
               : t.subtitle}
           </p>
-          <div className="login-visual" aria-hidden="true">
-            <div className="visual-ring ring-one" />
-            <div className="visual-ring ring-two" />
-            <div className="visual-center">
+          <ul className="login-visual">
+            <li className="visual-ring ring-one" aria-hidden="true" />
+            <li className="visual-ring ring-two" aria-hidden="true" />
+            <li className="visual-center" aria-hidden="true">
               <Network size={58} />
-            </div>
-            <div className="visual-chip chip-one">
-              <GitBranch size={18} /> {ui(" Visual design")}
-            </div>
-            <div className="visual-chip chip-two">
-              <Sparkles size={18} /> {ui(" Reviewed intelligence")}
-            </div>
-            <div className="visual-chip chip-three">
-              <ShieldCheck size={18} /> {ui(" Explicit publishing")}
-            </div>
-          </div>
+            </li>
+            <li className="visual-chip chip-one">
+              <GitBranch size={18} aria-hidden="true" /> {ui(" Visual design")}
+            </li>
+            <li className="visual-chip chip-two">
+              <Sparkles size={18} aria-hidden="true" />{" "}
+              {ui(" Reviewed intelligence")}
+            </li>
+            <li className="visual-chip chip-three">
+              <ShieldCheck size={18} aria-hidden="true" />{" "}
+              {ui(" Explicit publishing")}
+            </li>
+          </ul>
           <div className="login-foot">
             {ui("Built for meaningful conversations. Designed for clarity.")}
           </div>
