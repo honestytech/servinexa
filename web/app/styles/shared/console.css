@@ -1,7 +1,7 @@
 /* Console theme for the Studio workspace (direction C).
    Loaded last and scoped to .app-shell so the website keeps its own look;
-   the Admin console (.operator-page) shares the tokens. Controls are compact (32 px) for fine pointers and grow back to
-   44 px touch targets on coarse pointers (see DESIGN.md). */
+   the Admin console (.operator-page) shares the tokens. Studio controls are compact (32 px) for fine pointers and grow
+   back to 44 px touch targets on coarse pointers; Admin keeps 44 px controls everywhere (see DESIGN.md). */
 
 .app-shell,
 .operator-page {
@@ -35,6 +35,10 @@
 /* Collapsed rail: 56px of icons. */
 .app-shell.sidebar-collapsed {
   --sidebar-width: 3.5rem;
+}
+/* Admin keeps 44px controls (DESIGN.md). */
+.operator-page {
+  --cx-control: 44px;
 }
 /* Touch screens and phone-width layouts keep 44px targets. */
 @media (pointer: coarse), (max-width: 600px) {

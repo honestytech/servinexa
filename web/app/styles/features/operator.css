@@ -210,17 +210,17 @@
 /* ---------- Console layout (approved canvas: Administration) ----------
    The Studio's light top bar with a red Administration pill, a compact
    page heading and the customer queue as a console record table. */
-.operator-page .operator-header {
+.operator-console .operator-header {
   min-height: 48px;
   padding: 6px 16px;
   gap: 12px;
   border-bottom-color: var(--cx-border, #e5e7eb);
   background: #ffffff;
 }
-.operator-page .operator-brand {
+.operator-console .operator-brand {
   padding: 0;
 }
-.operator-page .operator-context {
+.operator-console .operator-context {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -233,34 +233,34 @@
   font-size: 0.75rem;
   font-weight: 600;
 }
-.operator-page .operator-context::before {
+.operator-console .operator-context::before {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #dc2626;
 }
-.operator-page .operator-navigation {
+.operator-console .operator-navigation {
   gap: 6px;
 }
-.operator-page .operator-content {
+.operator-console .operator-content {
   padding: 20px 24px 32px;
 }
-.operator-page .operator-heading h1 {
+.operator-console .operator-heading h1 {
   font-size: 1.25rem;
   letter-spacing: -0.01em;
 }
-.operator-page .operator-description {
+.operator-console .operator-description {
   margin-block: 4px 16px;
   font-size: 0.8125rem;
   line-height: 1.55;
 }
-.operator-page .operator-queue {
+.operator-console .operator-queue {
   border-color: var(--cx-border, #e5e7eb);
   border-radius: 8px;
   font-size: 0.8125rem;
 }
-.operator-page .operator-queue th {
+.operator-console .operator-queue th {
   padding: 8px 12px;
   background: #f9fafb;
   color: var(--cx-muted, #6b7280);
@@ -269,22 +269,19 @@
   letter-spacing: 0;
   text-transform: none;
 }
-.operator-page .operator-queue td {
-  padding: 8px 12px;
-  vertical-align: middle;
-  border-top: 1px solid var(--cx-border-soft, #f1f2f4);
-}
-@media (pointer: fine) and (min-width: 601px) {
-  .fui-FluentProvider
-    .operator-page
-    :is(.operator-header, .operator-heading, .operator-queue)
-    .fui-Button {
-    min-height: max(var(--cx-control, 32px), 2rem);
-    height: auto;
-    padding-block: 0;
-    font-size: 0.8125rem;
+/* Above the phone breakpoint only: at 760px and below the queue stacks into
+   cards that keep their own padding. */
+@media (min-width: 761px) {
+  .operator-console .operator-queue td {
+    padding: 8px 12px;
+    vertical-align: middle;
+    border-top: 1px solid var(--cx-border-soft, #f1f2f4);
   }
-  .operator-page .operator-technical summary {
+}
+/* Admin keeps 44px controls (DESIGN.md); only the technical disclosure
+   summary is compact on fine pointers. */
+@media (pointer: fine) and (min-width: 601px) {
+  .operator-console .operator-technical summary {
     min-height: 24px;
   }
 }

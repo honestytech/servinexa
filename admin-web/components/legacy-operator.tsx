@@ -334,7 +334,7 @@ export default function OperatorPortal() {
 
   if (api && whatsAppReviewOpen)
     return (
-      <div className="operator-page">
+      <div className="operator-page operator-console">
         {header}
         <div className="operator-shell">
           {sections}
@@ -355,7 +355,7 @@ export default function OperatorPortal() {
 
   if (!api)
     return (
-      <div className="operator-page">
+      <div className="operator-page operator-console">
         {header}
         <main id="main-content" className="operator-content" tabIndex={-1}>
           <section className="login-form onboarding-login">
@@ -431,7 +431,7 @@ export default function OperatorPortal() {
       </div>
     );
   return (
-    <div className="operator-page">
+    <div className="operator-page operator-console">
       {header}
       <div className="operator-shell">
         {sections}
