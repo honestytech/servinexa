@@ -507,6 +507,10 @@ export default function AppCatalogue({
   });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  // A retry started from the error panel keeps that panel (and its focused
+  // button) mounted until the request settles.
+  const [retrying, setRetrying] = useState(false);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const setNotice = useNotification();
   const generation = useRef(0);
@@ -531,6 +535,13 @@ export default function AppCatalogue({
       if (current === generation.current) setLoading(false);
     }
   }
+  useEffect(() => {
+    if (!retrying || loading) return;
+    setRetrying(false);
+    // Recovered: the panel is gone, so move focus to what replaced it. A
+    // repeated failure keeps the same panel and button focused.
+    if (!loadError) resultHeading.current?.focus({ preventScroll: true });
+  }, [retrying, loading, loadError]);
   useEffect(() => {
     const current = ++generation.current;
     void load(current);
@@ -737,23 +748,27 @@ export default function AppCatalogue({
               {ui(" Any visible cards are from the last successful response.")}
             </MessageBar>
           )}
-          {loadError && apps === null ? (
+          {(loadError || retrying) && apps === null ? (
             <div className="catalogue-empty catalogue-error" role="alert">
               <span className="empty-app-icon">
                 <TriangleAlert size={24} />
               </span>
               <h2>{ui("Apps could not load.")}</h2>
               <p>
-                {ui(loadError)}{" "}
+                {loadError && <>{ui(loadError)} </>}
                 {ui("Your apps and menus are safe. Try again in a moment.")}
               </p>
               <Button
                 className="primary"
                 icon={<RefreshCw />}
-                disabled={loading}
-                onClick={() => void load(++generation.current)}
+                aria-disabled={loading || undefined}
+                onClick={() => {
+                  if (loading) return;
+                  setRetrying(true);
+                  void load(++generation.current);
+                }}
               >
-                {ui("Try again")}
+                {loading ? ui("Trying again…") : ui("Try again")}
               </Button>
             </div>
           ) : !loading && !loadError && visibleApps?.length === 0 ? (
@@ -761,7 +776,9 @@ export default function AppCatalogue({
               <span className="empty-app-icon">
                 <Layers size={28} />
               </span>
-              <h2>{ui("No apps yet")}</h2>
+              <h2 ref={resultHeading} tabIndex={-1}>
+                {ui("No apps yet")}
+              </h2>
               <p>
                 {production
                   ? ui(
@@ -789,7 +806,9 @@ export default function AppCatalogue({
               aria-label={ui("My app catalogue")}
             >
               <div className="catalogue-table-heading">
-                <h2>{ui("Apps")}</h2>
+                <h2 ref={resultHeading} tabIndex={-1}>
+                  {ui("Apps")}
+                </h2>
                 <span>
                   {loading ? (
                     <span role="status">
@@ -803,7 +822,7 @@ export default function AppCatalogue({
                   ) : null}
                 </span>
               </div>
-              {loading && !listedApps?.length && (
+              {loading && !visibleApps?.length && (
                 <div className="catalogue-skeleton" aria-hidden="true">
                   {[0, 1, 2, 3].map((row) => (
                     <div key={row}>

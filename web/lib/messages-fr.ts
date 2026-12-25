@@ -1509,6 +1509,7 @@ export const frenchMessages: Record<string, string> = {
   Descending: "Décroissant",
   "Retry loading {0}": "Réessayer le chargement de {0}",
   "Try again": "Réessayer",
+  "Trying again…": "Nouvelle tentative…",
   "Loading records…": "Chargement des enregistrements…",
   "No records.": "Aucun enregistrement.",
   "Rows per page": "Lignes par page",
