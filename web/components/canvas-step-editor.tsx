@@ -129,8 +129,13 @@ export default function CanvasStepEditor({
   }
   const [openedState] = useState(editState);
   const [discardOpen, setDiscardOpen] = useState(false);
+  // Child editors that stage selections before applying them report here.
+  const [stagedDirty, setStagedDirty] = useState(false);
   const requestClose = () => {
-    if (editState !== openedState) setDiscardOpen(true);
+    // Invalid fields (such as unparsable Step configuration JSON) hold edits
+    // that never reached the snapshot, so they also need confirmation.
+    if (editState !== openedState || invalid || stagedDirty)
+      setDiscardOpen(true);
     else onClose();
   };
   const form = useRef<HTMLFormElement>(null);
@@ -998,6 +1003,7 @@ export default function CanvasStepEditor({
                   definition={definition}
                   capabilities={document.capabilities}
                   names={document.canvas.names}
+                  onDirty={setStagedDirty}
                   onChange={(routing) => {
                     const updated = cloneJson(node);
                     if (routing) {
