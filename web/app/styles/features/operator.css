@@ -220,10 +220,6 @@
 .operator-page .operator-brand {
   padding: 0;
 }
-.operator-page .operator-brand > :first-child {
-  width: 24px;
-  height: 24px;
-}
 .operator-page .operator-context {
   display: inline-flex;
   align-items: center;
@@ -277,9 +273,6 @@
   padding: 8px 12px;
   vertical-align: middle;
   border-top: 1px solid var(--cx-border-soft, #f1f2f4);
-}
-.operator-page .operator-technical summary {
-  min-height: 0;
 }
 @media (pointer: fine) and (min-width: 601px) {
   .fui-FluentProvider
