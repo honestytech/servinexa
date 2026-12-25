@@ -459,6 +459,7 @@
   max-inline-size: none;
   block-size: max(var(--cx-control), 2rem);
   min-block-size: max(var(--cx-control), 2rem);
+  flex: 0 0 max(var(--cx-control), 2rem);
 }
 
 /* ---------- Sandbox / availability strip ---------- */
