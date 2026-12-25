@@ -23,6 +23,23 @@
   white-space: normal;
 }
 
+/* Console layout with a mouse: 36 px underline tabs, as in the canvas. */
+@media (pointer: fine) and (min-width: 601px) {
+  .workspace {
+    gap: 12px;
+    padding-block: 0;
+  }
+  .tabs {
+    gap: 2px;
+    border-bottom-color: var(--cx-border, var(--colorNeutralStroke2));
+  }
+  .tabs :global(.fui-Tab) {
+    min-height: 36px;
+    padding-inline: 12px;
+    font-size: 0.8125rem;
+  }
+}
+
 .content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -1,0 +1,148 @@
+/* AI Assistant, approved canvas: a one-line credits strip across the top;
+   describe / understand on the left, the proposal and how it works on the
+   right. */
+.fui-FluentProvider .app-shell main .ai-grid.ai-console {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+/* Two columns when the workspace container is wide enough (so enlarged
+   text or a narrow workspace keeps one column). */
+@container workspace (min-width: 60rem) {
+  .fui-FluentProvider .app-shell main .ai-grid.ai-console {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.fui-FluentProvider .app-shell main .ai-console > :not(.ai-main, .ai-side) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.fui-FluentProvider .app-shell main .ai-console > .ai-main,
+.fui-FluentProvider .app-shell main .ai-console > .ai-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .ai-console
+  :is(.ai-compose, .ai-explain, .proposal-card) {
+  margin: 0;
+}
+
+/* Credits strip */
+.fui-FluentProvider .app-shell main .ai-console .ai-credits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-credits > svg {
+  flex: none;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-credits > p {
+  flex: 1 1 20rem;
+  margin: 0;
+  font-size: inherit;
+  line-height: 1.45;
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-credits strong {
+  color: var(--cx-ink);
+  font-weight: 600;
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-credits .model-badge {
+  flex: none;
+  margin: 0;
+}
+
+/* Proposal empty state */
+.fui-FluentProvider .app-shell main .ai-console .proposal-empty .empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .app-shell main .ai-console .proposal-empty .empty-state p {
+  max-width: 28rem;
+  margin: 0;
+  color: var(--cx-muted);
+}
+
+/* How it works: a compact numbered panel. */
+.fui-FluentProvider .app-shell main .ai-console .ai-guide {
+  display: block;
+  padding: 0;
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-guide > .fui-Card {
+  gap: 10px;
+}
+.fui-FluentProvider
+  .app-shell
+  main
+  .ai-console
+  .ai-guide
+  > .fui-Card
+  > .eyebrow {
+  display: none;
+}
+.fui-FluentProvider .app-shell main .ai-console .ai-guide > .fui-Card > h2 {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--cx-border-soft);
+  color: var(--cx-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-step {
+  gap: 10px;
+  margin: 0 12px;
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-step > span {
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-step strong {
+  color: var(--cx-ink);
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-step p {
+  margin: 2px 0 0;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-note {
+  display: flex;
+  gap: 8px;
+  margin: 2px 12px 0;
+  padding-top: 10px;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell main .ai-console .guide-note p {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+/* The guide stays a single list at every width. */
+@media (max-width: 1100px) {
+  .fui-FluentProvider .app-shell main .ai-console .ai-guide {
+    display: block;
+  }
+}

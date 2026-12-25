@@ -1908,7 +1908,7 @@ export default function Dashboard({
             {page !== "integrations" && (
               <Button
                 className="secondary"
-                iconOnly={page === "studio" && modernStudio}
+                iconOnly
                 disabled={!!busy || dataLoading}
                 onClick={() => api && action("refresh", () => refreshData(api))}
               >
@@ -2000,25 +2000,8 @@ export default function Dashboard({
                       placeholder={ui("Name your draft")}
                     />
                   </Label>
-                  <Button
-                    lang={language}
-                    className={modernStudio ? "primary" : "secondary"}
-                    iconOnly={modernStudio}
-                    disabled={
-                      !editable ||
-                      !!busy ||
-                      !draftTitle.trim() ||
-                      !!issues.length ||
-                      hasJsonErrors
-                    }
-                    onClick={saveDraft}
-                  >
-                    <Save size={15} />
-                    {t.save}
-                  </Button>
                   {api instanceof ControlWorkspace && experience && (
                     <Button
-                      iconOnly={modernStudio}
                       className="secondary"
                       disabled={!!busy || hasJsonErrors}
                       onClick={() =>
@@ -2039,7 +2022,7 @@ export default function Dashboard({
                     environment === "sandbox" && (
                       <Button
                         type="button"
-                        iconOnly={modernStudio}
+                        className="secondary"
                         icon={<Network size={17} />}
                         disabled={canvasEditing}
                         onClick={() => setRealApiOpen(true)}
@@ -2047,10 +2030,24 @@ export default function Dashboard({
                         {ui("Real API testing")}
                       </Button>
                     )}
+                  <Button
+                    lang={language}
+                    className="secondary"
+                    disabled={
+                      !editable ||
+                      !!busy ||
+                      !draftTitle.trim() ||
+                      !!issues.length ||
+                      hasJsonErrors
+                    }
+                    onClick={saveDraft}
+                  >
+                    <Save size={15} />
+                    {t.save}
+                  </Button>
                   <DialogButton
                     lang={language}
-                    className={modernStudio ? "secondary" : "primary"}
-                    iconOnly={modernStudio}
+                    className="primary"
                     title={
                       !publishable
                         ? ui(
@@ -2627,7 +2624,11 @@ export default function Dashboard({
                               appId={application.id}
                               editable={publishable && !busy}
                             />
-                            <Card as="section" className="card">
+                          </>
+                        )}
+                        <div className="testing-tools">
+                          {page === "integrations" && (
+                            <Card as="section" className="card testing-tool">
                               <h2>{ui("Phone simulator")}</h2>
                               <p>{ui(sandboxScope)}</p>
                               <Button
@@ -2641,19 +2642,19 @@ export default function Dashboard({
                                 {ui("Open phone simulator")}
                               </Button>
                             </Card>
-                          </>
-                        )}
-                        {experience && (
-                          <Payments
-                            client={api.control}
-                            onActivityChange={setPaymentActivity}
-                            appId={application.id}
-                            admin={
-                              identity?.role === "admin" && editable && !busy
-                            }
-                            active={paymentSurfaceVisible}
-                          />
-                        )}
+                          )}
+                          {experience && (
+                            <Payments
+                              client={api.control}
+                              onActivityChange={setPaymentActivity}
+                              appId={application.id}
+                              admin={
+                                identity?.role === "admin" && editable && !busy
+                              }
+                              active={paymentSurfaceVisible}
+                            />
+                          )}
+                        </div>
                       </>
                     )
                   ) : (
@@ -2777,7 +2778,7 @@ export default function Dashboard({
             />
           )}
           {page === "history" && (
-            <div className="history-stack">
+            <div className="history-stack versions-stack">
               <SavedDraftHistory
                 api={api}
                 drafts={drafts}

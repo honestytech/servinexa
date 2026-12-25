@@ -495,7 +495,7 @@ test("blocks native multiline clipboard paste into Basic credentials without cha
 
 test("keeps unavailable connection details neutral and reveals collapsed mapping validation without losing edits", async ({
   page,
-}) => {
+}, testInfo) => {
   const saves: ManagedConnectionChange[] = [];
   const writes = await open(page, "admin", { saves, unconfigured: true });
   const details = page.getByRole("region", { name: "Managed action details" });
@@ -531,8 +531,10 @@ test("keeps unavailable connection details neutral and reveals collapsed mapping
   await reload.focus();
   await expect(page.getByRole("tooltip")).toContainText("Reload connection");
   const reloadBox = await reload.boundingBox();
-  expect(reloadBox!.width).toBeGreaterThanOrEqual(44);
-  expect(reloadBox!.height).toBeGreaterThanOrEqual(44);
+  // Console control size: 32 px with a mouse, 44 px on touch.
+  const minimumTarget = testInfo.project.name === "mobile" ? 44 : 32;
+  expect(reloadBox!.width).toBeGreaterThanOrEqual(minimumTarget);
+  expect(reloadBox!.height).toBeGreaterThanOrEqual(minimumTarget);
   await details
     .getByLabel("Connection name", { exact: true })
     .fill("Synthetic read API");
