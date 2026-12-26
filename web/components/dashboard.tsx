@@ -2014,9 +2014,11 @@ export default function Dashboard({
                 <div className="working-status">
                   {modernStudio ? (
                     <span
-                      className={`studio-change-pill${dirty ? " is-dirty" : ""}`}
+                      className={`studio-change-pill${unsavedMenu ? " is-dirty" : ""}`}
                     >
-                      {dirty
+                      {/* Same condition as the replacement warnings: pending
+                          API edits and an unsaved draft name count too. */}
+                      {unsavedMenu
                         ? ui("Unsaved changes")
                         : `${ui(t.synced)} · ${ui("base v")}${baseVersion}`}
                     </span>

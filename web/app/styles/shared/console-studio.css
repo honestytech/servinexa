@@ -392,3 +392,18 @@
   background: #fffbeb;
   color: #92400e;
 }
+
+/* Phones: the toolbar wraps rather than spilling past the canvas on
+   320–360px screens (touch targets keep 44px; tighter gaps keep one row
+   at 390px), and the status pill sits
+   above the bottom-left navigation strip instead of overlapping it. */
+.app-shell .modern-studio .canvas-command-bar:not(.canvas-command-bar-wide) {
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  padding-inline: 4px;
+}
+@media (max-width: 600px) {
+  .app-shell .canonical-canvas .react-flow__panel.canvas-status-pill {
+    margin-bottom: 72px;
+  }
+}

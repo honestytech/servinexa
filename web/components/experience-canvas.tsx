@@ -462,6 +462,7 @@ function CanvasTools({
     zoomOut,
     zoomTo,
     setViewport,
+    getInternalNode,
   } = useReactFlow();
   const { zoom } = useViewport();
   const paneWidth = useStore((state) => state.width);
@@ -553,13 +554,15 @@ function CanvasTools({
           paneHeight / (bounds.height * 1.4 || 1),
         );
         if (fit < 0.6) {
-          const node = getNodes().find((item) => item.id === focus);
-          if (node) {
+          // Absolute position: API steps inside a shared connector store a
+          // position relative to it.
+          const point = getInternalNode(focus)?.internals.positionAbsolute;
+          if (point) {
             onViewChange("manual");
             // Top-left, leaving room for the selection toolbar above it.
             void setViewport({
-              x: 48 - node.position.x,
-              y: 72 - node.position.y,
+              x: 48 - point.x,
+              y: 72 - point.y,
               zoom: 1,
             });
             return;
