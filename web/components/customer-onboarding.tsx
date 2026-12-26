@@ -27,7 +27,6 @@ import {
 } from "lucide-react";
 import { errorMessage, type DocumentApi } from "../lib/api";
 import {
-  dateLabel,
   profileFields,
   type BusinessProfile,
   type VerificationCase,
@@ -43,11 +42,22 @@ export default function CustomerOnboarding({
   identity,
   onBack,
   canonical = false,
+  topbar,
+  shellError = "",
 }: {
   api: DocumentApi;
   identity: Identity;
   onBack: () => void;
   canonical?: boolean;
+  /** Console top bar (approved canvas): when given, the page sits in the
+   * console shell and the language choice lives in its account menu. It gets
+   * this page's leave guard so its Sign out cannot drop unsaved edits. */
+  topbar?: (page: {
+    busy: boolean;
+    confirmLeave: () => boolean;
+  }) => React.ReactNode;
+  /** An error raised by the shell itself, such as a failed sign out. */
+  shellError?: string;
 }) {
   const {
     t: ui,
@@ -150,31 +160,58 @@ export default function CustomerOnboarding({
       !dirty || window.confirm(ui("Discard unsaved business profile changes?"))
     );
   }
+  const shell = (page: React.ReactNode) =>
+    topbar ? (
+      <div className="app-shell catalogue-shell">
+        {topbar({ busy, confirmLeave })}
+        {page}
+      </div>
+    ) : (
+      page
+    );
   if (canonical || record?.approval_mode === "external") {
-    return (
+    return shell(
       <main id="main-content" tabIndex={-1} className="catalogue-page">
         <div className="catalogue-content">
-          <header className="section-heading">
-            <Button icon={<ArrowLeft />} onClick={onBack}>
-              {ui(" Back to My apps")}
-            </Button>
-            <h1 id="page-title" tabIndex={-1}>
-              {ui("Production access")}
-            </h1>
-            <LanguageSwitcher />
-            <Button
-              icon={<RefreshCw />}
-              disabled={busy}
-              onClick={() =>
-                void operation(async () =>
-                  adopt(await api.request("/onboarding")),
-                )
-              }
-            >
-              {ui("Refresh approval")}
-            </Button>
-          </header>
-          {error && <MessageBar intent="error">{ui(error)}</MessageBar>}
+          <div className="catalogue-hero">
+            <div>
+              <h1 id="page-title" tabIndex={-1}>
+                {ui("Production access")}
+              </h1>
+              <p>
+                {ui(
+                  "Workspace approval for Production. It is reused across apps and versions.",
+                )}
+              </p>
+            </div>
+            <div className="catalogue-actions">
+              {!topbar && <LanguageSwitcher />}
+              <Button
+                className="secondary"
+                icon={<ArrowLeft />}
+                onClick={onBack}
+              >
+                {ui(" Back to My apps")}
+              </Button>
+              <Button
+                className="secondary"
+                icon={<RefreshCw />}
+                disabled={busy}
+                onClick={() =>
+                  void operation(async () =>
+                    adopt(await api.request("/onboarding")),
+                  )
+                }
+              >
+                {ui("Refresh approval")}
+              </Button>
+            </div>
+          </div>
+          {(error || shellError) && (
+            <MessageBar intent="error" role="alert">
+              {ui(error || shellError)}
+            </MessageBar>
+          )}
           {!record ? (
             <p>{ui("Loading...")}</p>
           ) : (
@@ -232,15 +269,17 @@ export default function CustomerOnboarding({
             </>
           )}
         </div>
-      </main>
+      </main>,
     );
   }
-  return (
+  return shell(
     <main id="main-content" tabIndex={-1} className="catalogue-page">
       <div className="catalogue-content">
-        <div className="onboarding-language">
-          <LanguageSwitcher />
-        </div>
+        {!topbar && (
+          <div className="onboarding-language">
+            <LanguageSwitcher />
+          </div>
+        )}
         <div className="section-heading">
           <Button
             className="secondary"
@@ -283,9 +322,9 @@ export default function CustomerOnboarding({
             role={identity.role}
           />
         )}
-        {error && (
+        {(error || shellError) && (
           <MessageBar className="alert error" role="alert">
-            {ui(error)}
+            {ui(error || shellError)}
           </MessageBar>
         )}
         {!record && !error && (
@@ -622,6 +661,6 @@ export default function CustomerOnboarding({
           )
         )}
       </div>
-    </main>
+    </main>,
   );
 }

@@ -575,47 +575,17 @@ export default function AppCatalogue({
   });
   return (
     <div className="app-shell catalogue-shell">
-      <header className="topbar workspace-header catalogue-topbar">
-        <div className="workspace-header-content">
-          <div className="catalogue-brand">
-            <ServinexaMark size={24} />
-            <ServinexaWordmark />
-          </div>
-          <section className="selected-app-bar" aria-label={ui("Workspace")}>
-            <span className="workspace-crumb-separator" aria-hidden="true">
-              /
-            </span>
-            <span className="workspace-crumb" title={identity.customer.name}>
-              {identity.customer.name}
-            </span>
-            <span className="workspace-crumb-separator" aria-hidden="true">
-              /
-            </span>
-            <span className="catalogue-crumb-current">{ui("My apps")}</span>
-            {canonical && (
-              <div
-                className={`workspace-environment workspace-environment--${environment}`}
-              >
-                <EnvironmentSelect
-                  value={environment}
-                  disabled={busy}
-                  onChange={(value) => onEnvironment?.(value)}
-                />
-              </div>
-            )}
-          </section>
-          <div className="topbar-right">
-            <AccountMenu
-              workspace={identity.customer.name}
-              role={role}
-              signOutDisabled={busy}
-              onSignOut={onLogout}
-            >
-              {accountControl}
-            </AccountMenu>
-          </div>
-        </div>
-      </header>
+      <CatalogueTopbar
+        identity={identity}
+        current={ui("My apps")}
+        role={role}
+        canonical={canonical}
+        environment={environment}
+        onEnvironment={onEnvironment}
+        busy={busy}
+        onLogout={onLogout}
+        accountControl={accountControl}
+      />
       <main id="main-content" tabIndex={-1} className="catalogue-page">
         <div className="catalogue-content">
           <div className="catalogue-hero">
@@ -959,5 +929,74 @@ export default function AppCatalogue({
         />
       )}
     </div>
+  );
+}
+
+/** The console top bar of the pages outside an app: My apps and Production
+ * access. Brand, workspace / page crumbs, environment and account menu. */
+export function CatalogueTopbar({
+  identity,
+  current,
+  role,
+  canonical,
+  environment,
+  onEnvironment,
+  busy,
+  onLogout,
+  accountControl,
+}: {
+  identity: Identity;
+  current: string;
+  role: string;
+  canonical?: boolean;
+  environment?: ApplicationEnvironment;
+  onEnvironment?: (environment: ApplicationEnvironment) => void;
+  busy: boolean;
+  onLogout: () => void;
+  accountControl?: React.ReactNode;
+}) {
+  const { t: ui } = useLocale();
+  return (
+    <header className="topbar workspace-header catalogue-topbar">
+      <div className="workspace-header-content">
+        <div className="catalogue-brand">
+          <ServinexaMark size={24} />
+          <ServinexaWordmark />
+        </div>
+        <section className="selected-app-bar" aria-label={ui("Workspace")}>
+          <span className="workspace-crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <span className="workspace-crumb" title={identity.customer.name}>
+            {identity.customer.name}
+          </span>
+          <span className="workspace-crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <span className="catalogue-crumb-current">{current}</span>
+          {canonical && environment && (
+            <div
+              className={`workspace-environment workspace-environment--${environment}`}
+            >
+              <EnvironmentSelect
+                value={environment}
+                disabled={busy}
+                onChange={(value) => onEnvironment?.(value)}
+              />
+            </div>
+          )}
+        </section>
+        <div className="topbar-right">
+          <AccountMenu
+            workspace={identity.customer.name}
+            role={role}
+            signOutDisabled={busy}
+            onSignOut={onLogout}
+          >
+            {accountControl}
+          </AccountMenu>
+        </div>
+      </div>
+    </header>
   );
 }
