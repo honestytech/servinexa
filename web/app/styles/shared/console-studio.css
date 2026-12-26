@@ -75,6 +75,9 @@
    are unchanged (readable-canvas checks). */
 .canonical-canvas .flow-card.canonical-node {
   position: relative;
+  /* One column as wide as the card: a long step name ellipsises instead of
+     widening the header strip past the card's edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 0 12px 10px;
   border-radius: 8px;
@@ -156,4 +159,236 @@
   border-color: var(--cx-border, #e5e7eb);
   border-radius: 8px;
   box-shadow: 0 1px 3px #19213a14;
+}
+
+/* ---------- Menu Studio header (approved canvas, MenuStudio) ----------
+   One row: title and subtitle · change pill · Draft ▾ · Validate · Real API
+   testing · Save draft · Publish. The toolbar wrapper is flattened so its
+   status and actions take their own grid cells. */
+.app-shell .studio-page--canvas {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  column-gap: 8px;
+}
+.app-shell .studio-page--canvas > .studio-toolbar {
+  display: contents;
+}
+.app-shell .studio-page--canvas > .page-heading {
+  grid-column: 1;
+  grid-row: 1;
+}
+.app-shell .studio-page--canvas .working-status {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  min-width: 0;
+}
+.app-shell .studio-page--canvas > .studio-draft-menu {
+  grid-column: 3;
+  grid-row: 1;
+}
+.app-shell .studio-page--canvas .toolbar-actions {
+  grid-column: 4;
+  grid-row: 1;
+  align-self: center;
+}
+.app-shell .studio-change-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.app-shell .studio-change-pill.is-dirty {
+  background: #fef3c7;
+  color: #92400e;
+}
+.app-shell .studio-page--canvas .studio-draft-menu > summary {
+  gap: 4px;
+  width: auto;
+  height: auto;
+  min-height: max(var(--cx-control), 2rem);
+  padding: 0 10px;
+  border-color: #d1d5db;
+  border-radius: 6px;
+  color: var(--cx-ink);
+  font-size: 0.8125rem;
+}
+@container workspace (max-width: 65rem) {
+  .app-shell .studio-page--canvas > .page-heading {
+    grid-column: 1 / -1;
+  }
+  .app-shell .studio-page--canvas .working-status {
+    grid-column: 1 / 3;
+    grid-row: 2;
+  }
+  .app-shell .studio-page--canvas > .studio-draft-menu {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .app-shell .studio-page--canvas .toolbar-actions {
+    grid-column: 4;
+    grid-row: 2;
+  }
+}
+@container workspace (max-width: 30rem) {
+  .app-shell .studio-page--canvas > .studio-draft-menu {
+    grid-column: 3 / -1;
+    justify-self: end;
+  }
+  .app-shell .studio-page--canvas .toolbar-actions {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+}
+
+/* ---------- Canvas toolbar (approved canvas) ----------
+   History · Tools · Find · Layout · Routes, then View · Panels and a
+   labelled Add step at the end. Each group is a soft grey strip of icon
+   buttons: 36px, the canvas minimum touch target, and 44px on touch. */
+.app-shell .modern-studio .canvas-command-bar {
+  gap: 8px;
+  padding: 6px 8px;
+}
+.app-shell .modern-studio .canvas-command-bar .canvas-tool-group,
+.app-shell
+  .modern-studio
+  .canvas-command-bar-wide
+  .canvas-secondary-tools
+  .canvas-tool-group
+  + .canvas-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: #f6f6f9;
+}
+.app-shell .modern-studio .canvas-command-bar-wide .canvas-secondary-tools {
+  flex: 1;
+  gap: 8px;
+}
+.app-shell .modern-studio .canvas-toolbar-spacer {
+  flex: 1;
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar:not(.canvas-command-bar-wide)
+  .canvas-toolbar-spacer {
+  display: none;
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar:not(.canvas-command-bar-wide)
+  .canvas-secondary-tools
+  .canvas-tool-group {
+  background: transparent;
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar
+  > .action-tooltip-target:first-child {
+  margin-inline-end: 0;
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.action-button--icon {
+  inline-size: max(var(--cx-control, 32px), 36px);
+  block-size: max(var(--cx-control, 32px), 36px);
+  min-inline-size: max(var(--cx-control, 32px), 36px);
+  max-inline-size: max(var(--cx-control, 32px), 36px);
+  min-block-size: max(var(--cx-control, 32px), 36px);
+  flex-basis: max(var(--cx-control, 32px), 36px);
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  .canvas-add-step:not(.action-button--icon) {
+  gap: 6px;
+  min-height: max(var(--cx-control, 32px), 36px);
+  height: auto;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Selection actions float above the selected steps (dark strip). */
+.app-shell .canonical-canvas .canvas-selection-toolbar [role="toolbar"] {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #111827;
+  box-shadow: 0 8px 20px rgba(17, 24, 39, 0.25);
+}
+.app-shell .canonical-canvas .react-flow__panel.canvas-selection-toolbar {
+  margin-top: 12px;
+}
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-selection-toolbar
+  button.action-button--icon {
+  inline-size: max(var(--cx-control, 32px), 36px);
+  block-size: max(var(--cx-control, 32px), 36px);
+  min-inline-size: max(var(--cx-control, 32px), 36px);
+  min-block-size: max(var(--cx-control, 32px), 36px);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #ffffff;
+}
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-selection-toolbar
+  button.action-button--icon:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-selection-toolbar
+  button.action-button--icon:disabled {
+  color: #6b7280;
+}
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-selection-toolbar
+  button.action-button--icon:last-child:not(:disabled) {
+  color: #fca5a5;
+}
+.app-shell .canonical-canvas .canvas-selection-toolbar button:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: -2px;
+}
+
+/* Status pill: "N steps · no issues" (bottom centre). */
+.app-shell .canonical-canvas .react-flow__panel.canvas-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 4px 12px;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.75rem;
+  font-weight: 500;
+  pointer-events: none;
+}
+.app-shell .canonical-canvas .react-flow__panel.canvas-status-pill.has-issues {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
 }

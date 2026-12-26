@@ -2253,4 +2253,15 @@ export const frenchMessages: Record<string, string> = {
   Before: "Avant",
   After: "Après",
   "Authorize and send": "Autoriser et envoyer",
+  Validate: "Valider",
+  "Draft menu": "Menu du brouillon",
+  "Canvas tools": "Outils du canevas",
+  "Canvas routes": "Parcours du canevas",
+  "Canvas panels": "Panneaux du canevas",
+  "Selected step actions": "Actions de l’étape sélectionnée",
+  "Selected route actions": "Actions du lien sélectionné",
+  "Unsaved changes": "Modifications non enregistrées",
+  "Design the steps customers see when they dial your shortcode.":
+    "Concevez les étapes que vos clients voient en composant votre code court.",
+  "{0} steps · {1} issues": "{0} étapes · {1} problèmes",
 };

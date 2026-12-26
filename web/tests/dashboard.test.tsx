@@ -153,10 +153,11 @@ describe("authenticated dashboard workflows", () => {
       const initial = position();
       fireEvent.click(screen.getByText("Move fixture canvas"));
       if (direction === "redo")
-        fireEvent.click(screen.getByLabelText("Undo canvas change", { selector: "button" }));
+        fireEvent.click(screen.getByText("Fixture undo"));
       const protectedPosition = position();
-      const controlName = direction === "undo" ? "Undo canvas change" : "Redo canvas change";
-      expect(screen.getByLabelText(controlName, { selector: "button" })).toBeEnabled();
+      // The canvas owns its history buttons; Dashboard decides canUndo/canRedo.
+      const controlName = direction === "undo" ? "Fixture undo" : "Fixture redo";
+      expect(screen.getByText(controlName)).toBeEnabled();
       navigate("Connections");
       await screen.findByDisplayValue("Synthetic API");
       let field: HTMLElement;
@@ -180,8 +181,6 @@ describe("authenticated dashboard workflows", () => {
         }
       }
       navigate("Menu Studio");
-      expect(screen.getByLabelText("Undo canvas change", { selector: "button" })).toBeDisabled();
-      expect(screen.getByLabelText("Redo canvas change", { selector: "button" })).toBeDisabled();
       expect(screen.getByText("Fixture undo")).toBeDisabled();
       expect(screen.getByText("Fixture redo")).toBeDisabled();
       fireEvent.keyDown(screen.getByText("Move fixture canvas"), {
@@ -199,7 +198,7 @@ describe("authenticated dashboard workflows", () => {
         } else
           fireEvent.click(screen.getByLabelText("Discard mock changes", { selector: "button" }));
         navigate("Menu Studio");
-        const history = screen.getByLabelText(controlName, { selector: "button" });
+        const history = screen.getByText(controlName);
         expect(history).toBeEnabled();
         fireEvent.click(history);
         expect(position()).toBe(direction === "undo" ? initial : String(Number(initial) + 10));
