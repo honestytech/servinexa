@@ -1,12 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
   Background,
   MiniMap,
   Panel,
+  NodeToolbar,
   SelectionMode,
   Handle,
   Position,
@@ -65,6 +73,7 @@ import {
   type ApiLinkVisibility,
 } from "../lib/canvas-api-connectors";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   ArrowUpRight,
@@ -428,8 +437,10 @@ function CanvasTools({
   obscured,
   view,
   onViewChange,
+  entry,
 }: {
   revision: number;
+  entry: string;
   selected: string;
   onReset: () => void;
   onArrange: () => void;
@@ -450,9 +461,16 @@ function CanvasTools({
     zoomIn,
     zoomOut,
     zoomTo,
+    setViewport,
+    getInternalNode,
   } = useReactFlow();
   const { zoom } = useViewport();
+  const paneWidth = useStore((state) => state.width);
+  const paneHeight = useStore((state) => state.height);
   const fitted = useRef(false);
+  // Set once the person zooms or frames the canvas; the readable first view
+  // never overrides their choice.
+  const framedByUser = useRef(false);
   const previousRevision = useRef(revision);
   const selection = useRef(selected);
   selection.current = selected;
@@ -512,11 +530,49 @@ function CanvasTools({
       return;
     }
     const frame = requestAnimationFrame(() => {
+      const first = !fitted.current;
       fitted.current = true;
       previousRevision.current = revision;
+      // Open readable (approved canvas: cards at 100%). When the whole flow
+      // would only fit below 60%, start at 100% with the selected or entry
+      // step at the top left instead; Fit view still shows everything.
+      // Phones keep the whole-flow overview (decision).
+      const focus = selection.current || entry;
+      if (
+        first &&
+        !framedByUser.current &&
+        view === "all" &&
+        focus &&
+        paneWidth >= 600 &&
+        paneHeight
+      ) {
+        const bounds = getNodesBounds(
+          getNodes().filter((node) => !node.hidden && !node.parentId),
+        );
+        const fit = Math.min(
+          paneWidth / (bounds.width * 1.4 || 1),
+          paneHeight / (bounds.height * 1.4 || 1),
+        );
+        if (fit < 0.6) {
+          // Absolute position: API steps inside a shared connector store a
+          // position relative to it.
+          const point = getInternalNode(focus)?.internals.positionAbsolute;
+          if (point) {
+            onViewChange("manual");
+            // Top-left, leaving room for the selection toolbar above it.
+            void setViewport({
+              x: 48 - point.x,
+              y: 72 - point.y,
+              zoom: 1,
+            });
+            return;
+          }
+        }
+      }
       show(view === "manual" ? "selection" : view, selection.current);
     });
     return () => cancelAnimationFrame(frame);
+    // Only layout changes refit; pane size and entry are read when they do.
   }, [initialized, revision, show, view]);
   useEffect(() => {
     if (!initialized || view !== "routes") return;
@@ -536,6 +592,7 @@ function CanvasTools({
           icon={<Minus />}
           disabled={zoom <= 0.1}
           onClick={() => {
+            framedByUser.current = true;
             onViewChange("manual");
             void zoomOut();
           }}
@@ -548,6 +605,7 @@ function CanvasTools({
           icon={<Plus />}
           disabled={zoom >= 2}
           onClick={() => {
+            framedByUser.current = true;
             onViewChange("manual");
             void zoomIn();
           }}
@@ -560,6 +618,7 @@ function CanvasTools({
           icon={<Scan />}
           aria-pressed={view === "all"}
           onClick={() => {
+            framedByUser.current = true;
             onViewChange("all");
             show("all", "");
           }}
@@ -573,6 +632,7 @@ function CanvasTools({
           disabled={!selected}
           aria-pressed={!!selected && view === "routes"}
           onClick={() => {
+            framedByUser.current = true;
             onViewChange("routes");
             show("routes", selected);
           }}
@@ -584,6 +644,7 @@ function CanvasTools({
           iconOnly
           icon={<SquareEqual />}
           onClick={() => {
+            framedByUser.current = true;
             onViewChange("manual");
             void zoomTo(1);
           }}
@@ -631,6 +692,11 @@ type CanvasProps = {
   overlayOpen?: boolean;
   onEditingChange: (editing: boolean) => void;
   startEditing?: string;
+  /** Validation issues in the working copy, for the status pill. */
+  issueCount?: number;
+  /** Workspace panel buttons (Flow settings, Simulator) shown in the
+   * toolbar's Panels group, before Add step. */
+  panelActions?: ReactNode;
 };
 
 export default function ExperienceCanvas(props: CanvasProps) {
@@ -654,6 +720,8 @@ function CanvasDesigner({
   overlayOpen = false,
   onEditingChange,
   startEditing,
+  issueCount = 0,
+  panelActions,
 }: CanvasProps) {
   const { t } = useLocale();
   const definition = canvasDefinition(documentValue);
@@ -751,7 +819,9 @@ function CanvasDesigner({
   const [query, setQuery] = useState("");
   const [hand, setHand] = useState(false);
   const [snap, setSnap] = useState(false);
-  const [minimap, setMinimap] = useState(false);
+  // Shown by default on wide canvases (approved canvas) until toggled.
+  const [minimapChoice, setMinimap] = useState<boolean | null>(null);
+  const minimap = minimapChoice ?? wideToolbar;
   const [fullscreen, setFullscreen] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<string[] | null>(null);
@@ -1530,43 +1600,58 @@ function CanvasDesigner({
           buttons[next]?.focus();
         }}
       >
-        <Button
-          type="button"
-          iconOnly
-          className="primary"
-          icon={<Plus />}
-          disabled={!editable}
-          aria-expanded={palette}
-          onClick={() => {
-            setPalette(!palette);
-            setSearch(false);
-            setTools(false);
-          }}
+        <div
+          className="canvas-tool-group canvas-history-group"
+          role="group"
+          aria-label={t("Canvas history")}
         >
-          {t("Add step")}
-        </Button>
-        <div className="canvas-tool-group">
           <Button
             type="button"
             iconOnly
-            icon={<MousePointer2 />}
-            aria-pressed={!hand}
-            onClick={() => setHand(false)}
-            title={t("Drag to select. Hold Shift for multiple steps.")}
+            icon={<Undo2 />}
+            disabled={!canUndo}
+            onClick={onUndo}
           >
-            {t("Select tool")}
+            {t("Undo canvas change")}
           </Button>
           <Button
             type="button"
             iconOnly
-            icon={<Hand />}
-            aria-pressed={hand}
-            onClick={() => setHand(true)}
-            title={t("Drag to pan. Hold Space to pan temporarily.")}
+            icon={<Redo2 />}
+            disabled={!canRedo}
+            onClick={onRedo}
           >
-            {t("Hand tool")}
+            {t("Redo canvas change")}
           </Button>
         </div>
+        {wideToolbar && (
+          <div
+            className="canvas-tool-group"
+            role="group"
+            aria-label={t("Canvas tools")}
+          >
+            <Button
+              type="button"
+              iconOnly
+              icon={<MousePointer2 />}
+              aria-pressed={!hand}
+              onClick={() => setHand(false)}
+              title={t("Drag to select. Hold Shift for multiple steps.")}
+            >
+              {t("Select tool")}
+            </Button>
+            <Button
+              type="button"
+              iconOnly
+              icon={<Hand />}
+              aria-pressed={hand}
+              onClick={() => setHand(true)}
+              title={t("Drag to pan. Hold Space to pan temporarily.")}
+            >
+              {t("Hand tool")}
+            </Button>
+          </div>
+        )}
         <Button
           type="button"
           iconOnly
@@ -1597,67 +1682,73 @@ function CanvasDesigner({
           className="canvas-secondary-tools"
           hidden={!tools && !wideToolbar}
         >
-          <div
-            className="canvas-tool-group canvas-mobile-history"
-            role="group"
-            aria-label={t("Canvas history")}
-          >
-            <Button
-              type="button"
-              iconOnly
-              icon={<Undo2 />}
-              disabled={!canUndo}
-              onClick={onUndo}
-            >
-              {t("Undo canvas change")}
-            </Button>
-            <Button
-              type="button"
-              iconOnly
-              icon={<Redo2 />}
-              disabled={!canRedo}
-              onClick={onRedo}
-            >
-              {t("Redo canvas change")}
-            </Button>
-          </div>
-          <div
-            className="canvas-tool-group"
-            role="group"
-            aria-label={t("Selection actions")}
-          >
-            <Button
-              type="button"
-              iconOnly
-              icon={<Pencil />}
-              disabled={!editable || selection.length !== 1}
-              onClick={() => edit(selection[0]!)}
-            >
-              {t("Edit selected step")}
-            </Button>
-            <Button
-              type="button"
-              iconOnly
-              icon={<Copy />}
-              disabled={!editable || !selection.length}
-              onClick={duplicate}
-              title={t("Duplicate · Ctrl/Cmd+D")}
-            >
-              {t("Duplicate selection")}
-            </Button>
-            <Button
-              type="button"
-              iconOnly
-              className="secondary danger"
-              icon={<Trash2 />}
-              disabled={
-                !editable || (!selection.length && !selectedEdges.length)
-              }
-              onClick={removeSelection}
-            >
-              {t("Delete selection")}
-            </Button>
-          </div>
+          {!wideToolbar && (
+            <>
+              <div
+                className="canvas-tool-group"
+                role="group"
+                aria-label={t("Canvas tools")}
+              >
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<MousePointer2 />}
+                  aria-pressed={!hand}
+                  onClick={() => setHand(false)}
+                  title={t("Drag to select. Hold Shift for multiple steps.")}
+                >
+                  {t("Select tool")}
+                </Button>
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Hand />}
+                  aria-pressed={hand}
+                  onClick={() => setHand(true)}
+                  title={t("Drag to pan. Hold Space to pan temporarily.")}
+                >
+                  {t("Hand tool")}
+                </Button>
+              </div>
+              <div
+                className="canvas-tool-group"
+                role="group"
+                aria-label={t("Selection actions")}
+              >
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Pencil />}
+                  disabled={!editable || selection.length !== 1}
+                  onClick={() => edit(selection[0]!)}
+                >
+                  {t("Edit selected step")}
+                </Button>
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Copy />}
+                  disabled={!editable || !selection.length}
+                  onClick={duplicate}
+                  title={t("Duplicate · Ctrl/Cmd+D")}
+                >
+                  {t("Duplicate selection")}
+                </Button>
+                <Button
+                  type="button"
+                  iconOnly
+                  className="secondary danger"
+                  icon={<Trash2 />}
+                  disabled={
+                    !editable || (!selection.length && !selectedEdges.length)
+                  }
+                  onClick={removeSelection}
+                >
+                  {t("Delete selection")}
+                </Button>
+              </div>
+            </>
+          )}
           <div
             className="canvas-tool-group"
             role="group"
@@ -1690,12 +1781,6 @@ function CanvasDesigner({
             >
               {t("Distribute horizontally")}
             </Button>
-          </div>
-          <div
-            className="canvas-tool-group"
-            role="group"
-            aria-label={t("Canvas display")}
-          >
             <Button
               type="button"
               iconOnly
@@ -1705,6 +1790,12 @@ function CanvasDesigner({
             >
               {t("Snap to grid")}
             </Button>
+          </div>
+          <div
+            className="canvas-tool-group"
+            role="group"
+            aria-label={t("Canvas routes")}
+          >
             {availableConnectors.length > 0 && (
               <Button
                 type="button"
@@ -1802,12 +1893,19 @@ function CanvasDesigner({
             >
               {t("Outgoing steps")}
             </Button>
+          </div>
+          <span className="canvas-toolbar-spacer" aria-hidden="true" />
+          <div
+            className="canvas-tool-group"
+            role="group"
+            aria-label={t("Canvas display")}
+          >
             <Button
               type="button"
               iconOnly
               icon={<MapIcon />}
               aria-pressed={minimap}
-              onClick={() => setMinimap((value) => !value)}
+              onClick={() => setMinimap(!minimap)}
             >
               {t("Show minimap")}
             </Button>
@@ -1838,9 +1936,34 @@ function CanvasDesigner({
             </Button>
           </div>
         </div>
+        {panelActions && (
+          <div
+            className="canvas-tool-group canvas-panel-actions"
+            role="group"
+            aria-label={t("Canvas panels")}
+          >
+            {panelActions}
+          </div>
+        )}
+        <Button
+          type="button"
+          iconOnly={!wideToolbar}
+          className="primary canvas-add-step"
+          icon={<Plus />}
+          disabled={!editable}
+          aria-expanded={palette}
+          onClick={() => {
+            setPalette(!palette);
+            setSearch(false);
+            setTools(false);
+          }}
+        >
+          {t("Add step")}
+        </Button>
       </div>
       {error && !deleting && <MessageBar role="alert">{t(error)}</MessageBar>}
       <CanvasTools
+        entry={definition.entry}
         revision={layoutRevision}
         selected={focusedStep}
         view={view}
@@ -2131,6 +2254,85 @@ function CanvasDesigner({
               node.id === definition.entry ? "#6554d9" : "#c5bdf6"
             }
           />
+        )}
+        {!editing && !overlayOpen && (
+          <Panel
+            position="bottom-center"
+            className={`canvas-status-pill${issueCount ? " has-issues" : ""}`}
+          >
+            {issueCount ? (
+              <TriangleAlert aria-hidden="true" size={14} />
+            ) : (
+              <Check aria-hidden="true" size={14} />
+            )}
+            {issueCount
+              ? t("{0} steps · {1} issues", {
+                  0: Object.keys(definition.nodes).length,
+                  1: issueCount,
+                })
+              : t("{0} steps · no issues", {
+                  0: Object.keys(definition.nodes).length,
+                })}
+          </Panel>
+        )}
+        {/* Selection actions float over the selection on wide canvases
+            (approved canvas); narrow canvases keep them in More tools. */}
+        {wideToolbar && editable && !editing && !overlayOpen && (
+          <>
+            <NodeToolbar
+              nodeId={selection}
+              isVisible={selection.length > 0}
+              position={Position.Top}
+              offset={10}
+              className="canvas-selection-toolbar"
+            >
+              <div role="toolbar" aria-label={t("Selected step actions")}>
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Pencil />}
+                  disabled={selection.length !== 1}
+                  onClick={() => edit(selection[0]!)}
+                >
+                  {t("Edit selected step")}
+                </Button>
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Copy />}
+                  title={t("Duplicate · Ctrl/Cmd+D")}
+                  disabled={!selection.length}
+                  onClick={duplicate}
+                >
+                  {t("Duplicate selection")}
+                </Button>
+                <Button
+                  type="button"
+                  iconOnly
+                  icon={<Trash2 />}
+                  disabled={!selection.length}
+                  onClick={removeSelection}
+                >
+                  {t("Delete selection")}
+                </Button>
+              </div>
+            </NodeToolbar>
+            {!selection.length && selectedEdges.length > 0 && (
+              <Panel position="top-center" className="canvas-selection-toolbar">
+                <div role="toolbar" aria-label={t("Selected route actions")}>
+                  <Button
+                    type="button"
+                    iconOnly
+                    icon={<Trash2 />}
+                    disabled={false}
+                    onClick={removeSelection}
+                  >
+                    {t("Delete selection")}
+                  </Button>
+                </div>
+              </Panel>
+            )}
+          </>
         )}
         {palette && (
           <Panel

@@ -281,7 +281,7 @@ describe("canonical sandbox and production workspace", () => {
       }),
     );
     fireEvent.click(
-      screen.getByLabelText("Saved drafts", {
+      screen.getByLabelText("Draft menu", {
         selector: "summary",
       }),
     );
@@ -312,7 +312,7 @@ describe("canonical sandbox and production workspace", () => {
       // state, so it still counts as an unsaved change.
       if (kind === "draft title") setDraftTitle("An unsaved title");
       fireEvent.click(
-        screen.getByLabelText("Saved drafts", {
+        screen.getByLabelText("Draft menu", {
           selector: "summary",
         }),
       );

@@ -2267,4 +2267,15 @@ export const frenchMessages: Record<string, string> = {
   "Phone verification configured": "Vérification téléphonique configurée",
   "Workspace approval for Production. It is reused across apps and versions.":
     "Approbation de l’espace de travail pour la Production. Elle est réutilisée pour toutes les applications et versions.",
+  Validate: "Valider",
+  "Draft menu": "Menu du brouillon",
+  "Canvas tools": "Outils du canevas",
+  "Canvas routes": "Parcours du canevas",
+  "Canvas panels": "Panneaux du canevas",
+  "Selected step actions": "Actions de l’étape sélectionnée",
+  "Selected route actions": "Actions du lien sélectionné",
+  "Unsaved changes": "Modifications non enregistrées",
+  "Design the steps customers see when they dial your shortcode.":
+    "Concevez les étapes que vos clients voient en composant votre code court.",
+  "{0} steps · {1} issues": "{0} étapes · {1} problèmes",
 };

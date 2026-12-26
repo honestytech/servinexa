@@ -700,6 +700,8 @@ test("public guide captures current Studio screens using synthetic subscription 
     name: "Experience canvas",
     exact: true,
   });
+  // Large flows open readable at 100%; the guide shows the whole flow.
+  await page.getByRole("button", { name: "Fit view", exact: true }).click();
   await expect(
     canvas.locator('.react-flow__node[data-id="start"]'),
   ).toBeVisible();
@@ -822,6 +824,17 @@ async function showCanvasTools(page: Page) {
   if (
     (await toggle.isVisible()) &&
     (await toggle.getAttribute("aria-expanded")) === "false"
+  )
+    await toggle.click();
+}
+async function hideCanvasTools(page: Page) {
+  const toggle = page.getByRole("button", {
+    name: "More canvas tools",
+    exact: true,
+  });
+  if (
+    (await toggle.isVisible()) &&
+    (await toggle.getAttribute("aria-expanded")) === "true"
   )
     await toggle.click();
 }
@@ -1793,6 +1806,7 @@ test("Menu Studio opens explicit real API testing without dispatching a provider
   await expect(dialog).toBeHidden();
 });
 
+const DESKTOP_CANVAS_CONTROLS = 18;
 test("canvas-first editing opens settings on demand, edits steps, supports history and persists the resulting flow", async ({
   page,
 }, info) => {
@@ -1826,16 +1840,28 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
       .first()
       .evaluate((element) => getComputedStyle(element).fontSize),
   ).toBe("15px");
+  // Approved canvas: selection actions float above the selected step on
+  // desktop; phones keep them under More canvas tools.
+  const selectionBar = canvas.getByRole("toolbar", {
+    name: "Selected step actions",
+    exact: true,
+  });
   const editControl = canvas.getByRole("button", {
     name: "Edit selected step",
     exact: true,
   });
-  if (info.project.name === "desktop") await expect(editControl).toBeVisible();
-  else await expect(editControl).toBeHidden();
+  if (info.project.name === "desktop") {
+    await expect(selectionBar).toBeVisible();
+    await expect(selectionBar.getByRole("button")).toHaveCount(3);
+  } else {
+    await expect(selectionBar).toHaveCount(0);
+    await expect(editControl).toBeHidden();
+  }
+  await expect(page.locator(".canvas-status-pill")).toHaveText(
+    /^\d+ steps · (no issues|\d+ issues)$/,
+  );
   const topControls = await page
-    .locator(
-      ".canvas-command-bar > .action-tooltip-target > button, .canvas-command-bar > .canvas-tool-group > .action-tooltip-target > button, .canvas-secondary-tools .canvas-tool-group button, .canvas-header-actions button",
-    )
+    .locator(".canvas-command-bar button")
     .evaluateAll((buttons) =>
       buttons.flatMap((button) => {
         const box = button.getBoundingClientRect();
@@ -1847,25 +1873,32 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
                 height: box.height,
                 text: button.textContent?.trim(),
                 name: button.getAttribute("aria-label"),
+                add: button.classList.contains("canvas-add-step"),
               },
             ]
           : [];
       }),
     );
-  expect(topControls).toHaveLength(info.project.name === "desktop" ? 21 : 9);
+  // History · Tools · Find · Layout · Routes · View · Panels · Add step.
+  expect(topControls).toHaveLength(
+    info.project.name === "desktop" ? DESKTOP_CANVAS_CONTROLS : 7,
+  );
   expect(
     Math.max(...topControls.map((button) => button.y)) -
       Math.min(...topControls.map((button) => button.y)),
   ).toBeLessThanOrEqual(1);
+  const size = info.project.name === "desktop" ? 36 : 44;
   expect(
-    topControls.every(
-      (button) =>
-        button.width === 36 &&
-        button.height === 36 &&
-        !button.text &&
-        button.name,
+    topControls.every((button) =>
+      button.add && info.project.name === "desktop"
+        ? button.text === "Add step" && button.height === size
+        : button.width === size &&
+          button.height === size &&
+          !button.text &&
+          button.name,
     ),
   ).toBe(true);
+  expect(topControls.at(-1)?.add).toBe(true);
   expect((await page.locator(".graph-header").boundingBox())!.height).toBe(0);
   await canvas.getByRole("button", { name: "Add step", exact: true }).click();
   await page
@@ -1949,6 +1982,12 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
     name: "Show minimap",
     exact: true,
   });
+  // The minimap is on by default on desktop (approved canvas), off on phones.
+  if (info.project.name === "desktop") {
+    await expect(minimap).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.locator(".react-flow__minimap")).toBeVisible();
+    await minimap.click();
+  }
   await expect(minimap).toHaveAttribute("aria-pressed", "false");
   await minimap.click();
   await expect(minimap).toHaveAttribute("aria-pressed", "true");
@@ -2542,7 +2581,9 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
     name: "Show minimap",
     exact: true,
   });
-  await minimap.click();
+  // On by default on desktop (approved canvas); phones turn it on here.
+  if ((await minimap.getAttribute("aria-pressed")) !== "true")
+    await minimap.click();
   await assertCardsDoNotOverlap();
   const minimapBox = (await canvas
     .locator(".react-flow__minimap")
@@ -2849,6 +2890,8 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
       .first()
       .evaluate((button) => button.scrollWidth <= button.clientWidth + 1),
   ).toBe(true);
+  // The rental menu opens readable at 100%; frame all of it to reach the wire.
+  await canvas.getByRole("button", { name: "Fit view", exact: true }).click();
   const selectedWire = canvas.locator(
     '.react-flow__edge[data-id="home:choice:1:load_leases"]',
   );
@@ -3111,6 +3154,12 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     (await moreTools.getAttribute("aria-expanded")) === "true"
   )
     await moreTools.click();
+  // Clear the selection: its floating actions sit above the selected step
+  // and can cover the connector header.
+  await canvas.locator(".react-flow__pane").click({ position: { x: 6, y: 6 } });
+  await expect(
+    canvas.getByRole("toolbar", { name: "Selected step actions" }),
+  ).toBeHidden();
   const header = connector.locator("header > div");
   await header.scrollIntoViewIfNeeded();
   await header.hover();
@@ -3293,9 +3342,11 @@ test("auto-arrange is explicit, undoable and preserves the rental menu when save
     .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
     .click();
   await navigate(page, "Menu Studio");
+  // The rental menu opens readable at 100%, so this connector can sit
+  // outside the visible frame.
   await canvas
     .getByRole("button", { name: "Show individual API steps", exact: true })
-    .click();
+    .dispatchEvent("click");
   await expect(nodes).toHaveCount(ids.length);
   await expect.poll(positions).toEqual(arranged);
   await page.goto("/studio");
@@ -3311,7 +3362,7 @@ test("auto-arrange is explicit, undoable and preserves the rental menu when save
   await navigate(page, "Menu Studio");
   await canvas
     .getByRole("button", { name: "Show individual API steps", exact: true })
-    .click();
+    .dispatchEvent("click");
   await expect(arrange).toBeDisabled();
   await expect.poll(positions).toEqual(arranged);
 });
@@ -3395,6 +3446,8 @@ test("drawing and removing canvas connections validates incomplete work before s
   await canvas
     .getByRole("button", { name: "Include failure routes", exact: true })
     .click();
+  // On phones the More canvas tools popover covers the cards; close it.
+  await hideCanvasTools(page);
   async function connectHandles(source: string, target: string) {
     const from = canvas.locator(
       `.react-flow__node[data-id="${source}"] .react-flow__handle[data-handleid="choice:0"]`,
@@ -3423,6 +3476,7 @@ test("drawing and removing canvas connections validates incomplete work before s
   await canvas
     .getByRole("button", { name: "Include failure routes", exact: true })
     .click();
+  await hideCanvasTools(page);
   await canvas
     .locator('.react-flow__node[data-id="menu_1"] .flow-meta')
     .click();

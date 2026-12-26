@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { FolderOpen, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import { Button, Modal } from "./ui";
 
@@ -88,8 +88,9 @@ export function StudioDrafts({
         }
       }}
     >
-      <summary aria-label={t("Saved drafts")} title={t("Saved drafts")}>
-        <FolderOpen size={20} aria-hidden="true" />
+      <summary aria-label={t("Draft menu")} title={t("Saved drafts")}>
+        <span aria-hidden="true">{t("Draft")}</span>
+        <ChevronDown size={14} aria-hidden="true" />
       </summary>
       {controls}
     </details>

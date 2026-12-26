@@ -1913,12 +1913,7 @@ export default function Dashboard({
                 {t[page]}
               </h1>
               {page !== "integrations" && (
-                <p
-                  className={
-                    page === "studio" && modernStudio ? "sr-only" : undefined
-                  }
-                  lang={language}
-                >
+                <p lang={language}>
                   {page === "overview"
                     ? ui(
                         production
@@ -1928,7 +1923,11 @@ export default function Dashboard({
                             : "Sessions and publication belong to this app. Request and error counters cover all apps in the current worker.",
                       )
                     : page === "studio"
-                      ? t.studioSub
+                      ? modernStudio
+                        ? ui(
+                            "Design the steps customers see when they dial your shortcode.",
+                          )
+                        : t.studioSub
                       : page === "ai"
                         ? t.aiSub
                         : page === "delivery"
@@ -2013,12 +2012,28 @@ export default function Dashboard({
             <>
               <div className="studio-toolbar">
                 <div className="working-status">
-                  <span className={`dot ${dirty ? "amber" : "green"}`} />
-                  <strong lang={language}>{dirty ? t.local : t.synced}</strong>
-                  <span>
-                    {ui("base v")}
-                    {baseVersion}
-                  </span>
+                  {modernStudio ? (
+                    <span
+                      className={`studio-change-pill${unsavedMenu ? " is-dirty" : ""}`}
+                    >
+                      {/* Same condition as the replacement warnings: pending
+                          API edits and an unsaved draft name count too. */}
+                      {unsavedMenu
+                        ? ui("Unsaved changes")
+                        : `${ui(t.synced)} · ${ui("base v")}${baseVersion}`}
+                    </span>
+                  ) : (
+                    <>
+                      <span className={`dot ${dirty ? "amber" : "green"}`} />
+                      <strong lang={language}>
+                        {dirty ? t.local : t.synced}
+                      </strong>
+                      <span>
+                        {ui("base v")}
+                        {baseVersion}
+                      </span>
+                    </>
+                  )}
                   {currentDraft && (
                     <StatusBadge status="draft">
                       {ui("Saved draft")}
@@ -2029,6 +2044,9 @@ export default function Dashboard({
                   {api instanceof ControlWorkspace && experience && (
                     <Button
                       className="secondary"
+                      aria-label={
+                        modernStudio ? ui("Validate experience") : undefined
+                      }
                       disabled={!!busy || hasJsonErrors}
                       onClick={() =>
                         void action("validate", async () => {
@@ -2041,7 +2059,7 @@ export default function Dashboard({
                       }
                     >
                       <ShieldCheck size={15} />
-                      {ui("Validate experience")}
+                      {ui(modernStudio ? "Validate" : "Validate experience")}
                     </Button>
                   )}
                   {api instanceof ControlWorkspace &&
@@ -2306,100 +2324,131 @@ export default function Dashboard({
                         {uiNumber(Object.keys(menu.nodes).length)}{" "}
                         {ui(" nodes · Drag to arrange preview")}
                       </span>
-                      <div
-                        className="canvas-header-actions"
-                        role="group"
-                        aria-label={ui("Canvas workspace controls")}
-                      >
-                        <Button
-                          type="button"
-                          iconOnly
-                          icon={<Undo2 />}
-                          className="canvas-history-control"
-                          disabled={
-                            !editable ||
-                            !!busy ||
-                            hasJsonErrors ||
-                            apiRequestDirty ||
-                            apiActivity ||
-                            !editHistory.canUndo
-                          }
-                          onClick={() => travelHistory("undo")}
-                          title={ui("Undo · Ctrl/Cmd+Z")}
+                      {!modernStudio && (
+                        <div
+                          className="canvas-header-actions"
+                          role="group"
+                          aria-label={ui("Canvas workspace controls")}
                         >
-                          {ui("Undo canvas change")}
-                        </Button>
-                        <Button
-                          type="button"
-                          iconOnly
-                          icon={<Redo2 />}
-                          className="canvas-history-control"
-                          disabled={
-                            !editable ||
-                            !!busy ||
-                            hasJsonErrors ||
-                            apiRequestDirty ||
-                            apiActivity ||
-                            !editHistory.canRedo
-                          }
-                          onClick={() => travelHistory("redo")}
-                          title={ui("Redo · Ctrl/Cmd+Shift+Z")}
-                        >
-                          {ui("Redo canvas change")}
-                        </Button>
-                        {modernStudio ? (
                           <Button
                             type="button"
                             iconOnly
-                            icon={<Settings />}
-                            aria-expanded={flowSettingsOpen}
-                            disabled={canvasEditing}
-                            onClick={() => {
-                              setInspectorTab("settings");
-                              setFlowSettingsOpen(true);
-                            }}
+                            icon={<Undo2 />}
+                            className="canvas-history-control"
+                            disabled={
+                              !editable ||
+                              !!busy ||
+                              hasJsonErrors ||
+                              apiRequestDirty ||
+                              apiActivity ||
+                              !editHistory.canUndo
+                            }
+                            onClick={() => travelHistory("undo")}
+                            title={ui("Undo · Ctrl/Cmd+Z")}
                           >
-                            {ui("Flow settings")}
+                            {ui("Undo canvas change")}
                           </Button>
-                        ) : (
                           <Button
                             type="button"
                             iconOnly
-                            icon={
-                              inspectorVisible ? (
-                                <PanelLeftClose />
-                              ) : (
-                                <PanelLeftOpen />
-                              )
+                            icon={<Redo2 />}
+                            className="canvas-history-control"
+                            disabled={
+                              !editable ||
+                              !!busy ||
+                              hasJsonErrors ||
+                              apiRequestDirty ||
+                              apiActivity ||
+                              !editHistory.canRedo
                             }
-                            aria-expanded={inspectorVisible}
-                            aria-controls="studio-inspector"
-                            onClick={() =>
-                              setInspectorVisible(!inspectorVisible)
-                            }
+                            onClick={() => travelHistory("redo")}
+                            title={ui("Redo · Ctrl/Cmd+Shift+Z")}
                           >
-                            {ui(
-                              inspectorVisible
-                                ? "Hide inspector"
-                                : "Show inspector",
-                            )}
+                            {ui("Redo canvas change")}
                           </Button>
-                        )}
-                        <DialogButton
-                          lang={language}
-                          iconOnly={modernStudio}
-                          className="primary simulator-launch"
-                          disabled={
-                            hasJsonErrors || (generic && issues.length > 0)
-                          }
-                          onClick={() => setSimulatorOpen(true)}
-                        >
-                          <Smartphone size={17} /> {ui("Simulator")}
-                        </DialogButton>
-                      </div>
+                          {modernStudio ? (
+                            <Button
+                              type="button"
+                              iconOnly
+                              icon={<Settings />}
+                              aria-expanded={flowSettingsOpen}
+                              disabled={canvasEditing}
+                              onClick={() => {
+                                setInspectorTab("settings");
+                                setFlowSettingsOpen(true);
+                              }}
+                            >
+                              {ui("Flow settings")}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              iconOnly
+                              icon={
+                                inspectorVisible ? (
+                                  <PanelLeftClose />
+                                ) : (
+                                  <PanelLeftOpen />
+                                )
+                              }
+                              aria-expanded={inspectorVisible}
+                              aria-controls="studio-inspector"
+                              onClick={() =>
+                                setInspectorVisible(!inspectorVisible)
+                              }
+                            >
+                              {ui(
+                                inspectorVisible
+                                  ? "Hide inspector"
+                                  : "Show inspector",
+                              )}
+                            </Button>
+                          )}
+                          <DialogButton
+                            lang={language}
+                            iconOnly={modernStudio}
+                            className="primary simulator-launch"
+                            disabled={
+                              hasJsonErrors || (generic && issues.length > 0)
+                            }
+                            onClick={() => setSimulatorOpen(true)}
+                          >
+                            <Smartphone size={17} /> {ui("Simulator")}
+                          </DialogButton>
+                        </div>
+                      )}
                     </div>
                     {experience ? (
                       <ExperienceCanvas
+                        issueCount={issues.length}
+                        panelActions={
+                          <>
+                            <Button
+                              type="button"
+                              iconOnly
+                              icon={<Settings />}
+                              aria-expanded={flowSettingsOpen}
+                              disabled={canvasEditing}
+                              onClick={() => {
+                                setInspectorTab("settings");
+                                setFlowSettingsOpen(true);
+                              }}
+                            >
+                              {ui("Flow settings")}
+                            </Button>
+                            <DialogButton
+                              lang={language}
+                              iconOnly
+                              className="simulator-launch"
+                              disabled={
+                                hasJsonErrors || (generic && issues.length > 0)
+                              }
+                              onClick={() => setSimulatorOpen(true)}
+                            >
+                              <Smartphone size={17} /> {ui("Simulator")}
+                            </DialogButton>
+                          </>
+                        }
                         key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                         document={experience}
                         selected={selected}
