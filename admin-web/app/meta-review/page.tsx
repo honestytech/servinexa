@@ -11,6 +11,7 @@ import {
   Spinner,
 } from "@fluentui/react-components";
 import OperatorHeader from "../../components/operator-header";
+import { Badge } from "../../../web/components/ui";
 import { useLocale } from "../../../web/lib/i18n";
 import WhatsAppReviewScreen from "../../components/whatsapp-review";
 import { metaReviewApi } from "../../lib/meta-review-api";
@@ -121,12 +122,12 @@ export default function MetaReviewPage() {
         )}
         {!session ? (
           <Card className={styles.login}>
-            <span className={styles.chip}>
+            <Badge color="warning" shape="rounded" className={styles.chip}>
               {text(
                 "Synthetic review sandbox",
                 "Bac à sable d’examen synthétique",
               )}
-            </span>
+            </Badge>
             <h2>
               {text(
                 "Dedicated reviewer login",

@@ -33,14 +33,10 @@
   color: #4b5563;
   font-size: 0.875rem;
 }
+/* The shared Badge supplies colour, size and semantics; the card only
+   keeps it from stretching across the column. */
 .chip {
   align-self: flex-start;
-  padding: 1px 8px;
-  border-radius: 4px;
-  background: #fef3c7;
-  color: #92400e;
-  font-size: 0.75rem;
-  font-weight: 600;
 }
 /* The console's global Fluent label grid would put the required asterisk
    on its own line. */
@@ -49,9 +45,4 @@
 }
 .form button {
   width: 100%;
-}
-@media (forced-colors: active) {
-  .chip {
-    border: 1px solid CanvasText;
-  }
 }
