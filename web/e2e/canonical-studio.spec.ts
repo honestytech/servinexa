@@ -827,6 +827,17 @@ async function showCanvasTools(page: Page) {
   )
     await toggle.click();
 }
+async function hideCanvasTools(page: Page) {
+  const toggle = page.getByRole("button", {
+    name: "More canvas tools",
+    exact: true,
+  });
+  if (
+    (await toggle.isVisible()) &&
+    (await toggle.getAttribute("aria-expanded")) === "true"
+  )
+    await toggle.click();
+}
 async function save(page: Page) {
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const dialog = page.getByRole("dialog", {
@@ -3435,6 +3446,8 @@ test("drawing and removing canvas connections validates incomplete work before s
   await canvas
     .getByRole("button", { name: "Include failure routes", exact: true })
     .click();
+  // On phones the More canvas tools popover covers the cards; close it.
+  await hideCanvasTools(page);
   async function connectHandles(source: string, target: string) {
     const from = canvas.locator(
       `.react-flow__node[data-id="${source}"] .react-flow__handle[data-handleid="choice:0"]`,
@@ -3463,6 +3476,7 @@ test("drawing and removing canvas connections validates incomplete work before s
   await canvas
     .getByRole("button", { name: "Include failure routes", exact: true })
     .click();
+  await hideCanvasTools(page);
   await canvas
     .locator('.react-flow__node[data-id="menu_1"] .flow-meta')
     .click();
